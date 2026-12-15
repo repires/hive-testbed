@@ -1,0 +1,1 @@
+- A decomposed root whose body carries `hive:bundle consolidate` is no longer auto-closed as "all children delivered" when the sweep sees it only as a work-detail row (a claimed row carries no body, so the directive was invisible to the guard).
