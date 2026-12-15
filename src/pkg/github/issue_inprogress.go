@@ -167,7 +167,11 @@ func (c *Client) markInProgressStarted(ctx context.Context, repo string, number 
 	}
 	body := InProgressCommentBody(agent, set.HiveID, now, now.Add(set.TTL))
 	if err := c.CreateIssueCommentBudgeted(ctx, repo, number, body); err != nil && c.logger != nil {
-		c.logger.Warn("in-progress: posting start mark failed", "repo", repo, "issue", number, "agent", agent, "error", err)
+		if err == ErrIssueCommentBudget {
+			c.logger.Debug("in-progress: posting start mark suppressed by comment budget", "repo", repo, "issue", number, "agent", agent)
+		} else {
+			c.logger.Warn("in-progress: posting start mark failed", "repo", repo, "issue", number, "agent", agent, "error", err)
+		}
 	}
 }
 
