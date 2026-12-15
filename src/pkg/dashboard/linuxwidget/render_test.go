@@ -83,7 +83,7 @@ func TestAvailableIsFalseForATargetWithoutPackages(t *testing.T) {
 func TestKDEPackagesRenderForPlasma6(t *testing.T) {
 	for _, id := range WidgetIDs() {
 		pkg := render(t, TargetKDE, id)
-		if pkg.Name != "hive-"+id || pkg.ID != "org.hivecommons.hive."+id || pkg.Extension() != ".plasmoid" {
+		if pkg.Name != "hive-nord-"+id+" (Hive knuckle)" || pkg.ID != "org.hivecommons.hive.nord.hive-"+id || pkg.Extension() != ".plasmoid" {
 			t.Errorf("%s: name=%q id=%q ext=%q", id, pkg.Name, pkg.ID, pkg.Extension())
 		}
 		want := []string{"contents/code/config.js", "contents/code/hive-widget-core.js", "contents/config/config.qml", "contents/config/main.xml", "contents/ui/configGeneral.qml", "contents/ui/main.qml", "metadata.json"}
@@ -146,8 +146,8 @@ func TestKDEPackagesRenderForPlasma6(t *testing.T) {
 func TestGNOMEPackagesRenderForShell45AndLater(t *testing.T) {
 	for _, id := range WidgetIDs() {
 		pkg := render(t, TargetGNOME, id)
-		uuid := "hive-" + id + "@hivecommons.org"
-		if pkg.Name != uuid || pkg.ID != uuid || pkg.Extension() != ".zip" {
+		wantUUID := "hive-nord-" + id + "@hivecommons.org"
+		if pkg.Name != wantUUID || pkg.ID != wantUUID || pkg.Extension() != ".zip" {
 			t.Errorf("%s: name=%q id=%q ext=%q", id, pkg.Name, pkg.ID, pkg.Extension())
 		}
 		want := []string{"config.js", "extension.js", "hive-widget-core.js", "metadata.json", "prefs.js", "schemas/org.gnome.shell.extensions.hive-" + id + ".gschema.xml", "stylesheet.css"}
@@ -164,7 +164,7 @@ func TestGNOMEPackagesRenderForShell45AndLater(t *testing.T) {
 		if err := json.Unmarshal([]byte(meta), &m); err != nil {
 			t.Fatalf("%s: metadata.json does not parse: %v", id, err)
 		}
-		if m.UUID != uuid || m.Name == "" || m.Description == "" {
+		if m.UUID != wantUUID || m.Name == "" || m.Description == "" {
 			t.Errorf("%s: metadata = %+v", id, m)
 		}
 		if !slices.Contains(m.ShellVersion, "45") {

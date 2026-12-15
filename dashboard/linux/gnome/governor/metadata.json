@@ -1,5 +1,5 @@
 {
-  "uuid": "hive-governor@hivecommons.org",
+  "uuid": "hive-nord-governor@hivecommons.org",
   "name": "Hive Governor",
   "description": "Governor status, mode, BP split, queue, hold, next kick, budget and usage gauges. Read-only.",
   "shell-version": [

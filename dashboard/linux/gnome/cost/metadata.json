@@ -1,5 +1,5 @@
 {
-  "uuid": "hive-cost@hivecommons.org",
+  "uuid": "hive-nord-cost@hivecommons.org",
   "name": "Hive Cost",
   "description": "Spend now, today and this week, the budget projection and the remaining-usage gauges. Read-only.",
   "shell-version": [

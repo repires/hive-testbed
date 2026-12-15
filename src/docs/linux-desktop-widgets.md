@@ -215,3 +215,56 @@ session, like the rest of the owner settings.
   Re-export to change the mode.
 - **Updating a widget.** Installed widgets do not update themselves when the
   hive is upgraded. Export and paste the command again.
+
+## Migration
+
+> **Warning:** The following changes remove old package IDs and names. Follow the steps
+> in order to avoid duplicate or orphaned widgets.
+
+### KDE Plasma 6
+
+1. **Remove old KDE packages** using the old ID pattern:
+
+   ```bash
+   kpackagetool6 -t Plasma/Applet -r org.hivecommons.hive.<widget>
+   ```
+
+   for each of `hive-status`, `activity`, `activity-detail`,
+   `contributors`, `cost`, `customers`, `governor`.
+
+2. **Install new packages** using the new IDs (shown in the export dialog):
+   `org.hivecommons.hive.<hive-slug>.hive-<widget>`.
+
+3. **Update widget entries.** After reinstalling, search for "Hive" in Add Widgets
+   and drag the new widget onto the desktop or panel. The old entry can be
+   removed without uninstalling first — the new install overwrites it.
+
+### GNOME Shell 45 or later
+
+1. **Remove old GNOME extensions** using the old UUID pattern:
+
+   ```bash
+   gnome-extensions uninstall hive-<widget>@hivecommons.org
+   ```
+
+   for each of `hive-status`, `activity`, `activity-detail`,
+   `contributors`, `cost`, `customers`, `governor`.
+
+2. **Install new extensions** using the new UUIDs (shown in the export dialog):
+   `hive-<hive-slug>-<widget>@hivecommons.org`.
+
+3. **Update extension entries.** After reinstalling, the new extension appears
+   in the GNOME extensions manager. The old entry can be removed.
+
+### Adding widgets from a new hive
+
+When adding a widget from a **different hive** than the one already installed:
+
+- KDE: the new widget uses `org.hivecommons.hive.<new-hive-slug>.hive-<widget>`,
+  which coexists peacefully with `org.hivecommons.hive.<old-hive-slug>.hive-<widget>`
+  already on the desktop.
+- GNOME: the new extension uses `hive-<new-hive-slug>-<widget>@hivecommons.org`,
+  which coexists with the old one since the UUID includes the hive slug.
+
+The hive slug is derived from the SkinMode field (e.g., `hive/nord@1.0.0` → `nord`),
+ensuring different hives produce distinct IDs for the same widget.

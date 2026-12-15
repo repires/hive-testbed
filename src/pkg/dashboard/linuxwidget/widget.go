@@ -303,8 +303,16 @@ func Render(cfg Config) (Package, error) {
 		if _, ok := files["contents/ui/main.qml"]; !ok {
 			return Package{}, fmt.Errorf("linuxwidget: %s has no contents/ui/main.qml", dir)
 		}
-		pkg.ID = m.KPlugin.ID
-		pkg.Name = "hive-" + w.ID
+		slug := hiveSlug(cfg.SkinMode)
+		if slug == "" {
+			slug = w.ID // fallback to widget ID if no skin mode
+		}
+		pkg.ID = "org.hivecommons.hive." + slug + ".hive-" + w.ID
+		name := "hive-" + slug + "-" + w.ID
+		if cfg.HiveLabel != "" {
+			name += " (Hive " + cfg.HiveLabel + ")"
+		}
+		pkg.Name = name
 		files["contents/code/hive-widget-core.js"] = ".pragma library\n" + string(core)
 		kdeValues := append(append([]configValue{}, values...), configValue{"OPACITY", fmt.Sprintf("%d", opacity)})
 		files["contents/code/config.js"] = renderConfig(".pragma library\n", "var ", kdeValues)
@@ -331,8 +339,17 @@ func Render(cfg Config) (Package, error) {
 			"@SCHEMA_ID@", m.Schema,
 			"@SCHEMA_PATH@", "/"+strings.ReplaceAll(m.Schema, ".", "/")+"/",
 		).Replace(schema)
-		pkg.ID = m.UUID
-		pkg.Name = m.UUID
+		slug := hiveSlug(cfg.SkinMode)
+		if slug == "" {
+			slug = w.ID // fallback to widget ID if no skin mode
+		}
+		uuid := "hive-" + slug + "-" + w.ID + "@hivecommons.org"
+		pkg.ID = uuid
+		name := uuid
+		if cfg.HiveLabel != "" {
+			name += " (Hive " + cfg.HiveLabel + ")"
+		}
+		pkg.Name = name
 		files["hive-widget-core.js"] = string(core) + "\nexport default HiveWidgetCore;\n"
 		files["config.js"] = renderConfig("", "export const ", values)
 	}
@@ -454,4 +471,33 @@ func safeID(id string) bool {
 		}
 	}
 	return true
+}
+
+// hiveSlug extracts a stable, shell-safe slug from SkinMode.
+// SkinMode format is "hive/<slug>@<version>" (e.g. "hive/nord@1.0.0").
+// The slug is the part between "hive/" and "@", lowercased and
+// with any non-safeID characters replaced by "-".
+// If SkinMode is empty or unrecognised, returns "".
+func hiveSlug(skinMode string) string {
+	if skinMode == "" {
+		return ""
+	}
+	// Strip "hive/" prefix and everything after "@"
+	base := skinMode
+	if strings.HasPrefix(base, "hive/") {
+		base = base[len("hive/"):]
+	}
+	if idx := strings.Index(base, "@"); idx >= 0 {
+		base = base[:idx]
+	}
+	// Ensure shell-safe: lowercase and replace non-safe chars with "-"
+	var buf strings.Builder
+	for _, r := range strings.ToLower(base) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.' {
+			buf.WriteRune(r)
+		} else {
+			buf.WriteRune('-')
+		}
+	}
+	return buf.String()
 }

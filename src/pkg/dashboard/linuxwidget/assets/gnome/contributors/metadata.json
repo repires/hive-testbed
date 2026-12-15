@@ -1,5 +1,5 @@
 {
-  "uuid": "hive-contributors@hivecommons.org",
+  "uuid": "hive-nord-contributors@hivecommons.org",
   "name": "Hive Contributors",
   "description": "Registered, online and active contributors and the top contributors by PRs. Read-only.",
   "shell-version": [
