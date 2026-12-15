@@ -130,6 +130,11 @@ const (
 	// repo_scope was malformed; it is served nothing until a valid scope is
 	// acknowledged (fail closed).
 	taskUnavailableRepoScopeInvalid = "repo_scope_invalid"
+	// taskUnavailableModelNotAccepted: a connected relay reported a model on
+	// ready or standby_declare that the hive does not accept (and no exception
+	// covers it). The relay is not disconnected; it receives task_unavailable
+	// so it can rotate to its next model and try again.
+	taskUnavailableModelNotAccepted = "model_not_accepted"
 )
 
 // rateWindowCounts returns how many task assignments the given identity has been

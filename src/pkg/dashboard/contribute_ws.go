@@ -4217,6 +4217,85 @@ func (s *wsSession) handleStandbyDeclare(msg WSMessage) {
 		standby = &WSStandby{}
 	}
 	lanes := normalizeStandbyLanes(standby.Lanes)
+	// If the relay reports a different model on this standby_declare, re-check
+	// it against the model filter and effort floor (including exceptions).
+	if msg.Model != "" {
+		s.contributor.mu.Lock()
+		modelChanged := msg.Model != s.contributor.model
+		profile := s.contributor.profile
+		backend := s.contributor.cliBackend
+		effort := msg.ReasoningEffort
+		if effort == "" {
+			effort = s.contributor.reasoningEffort
+		}
+		s.contributor.mu.Unlock()
+		if modelChanged && profile != nil {
+			allowed, accepted := s.h.checkModelAllowedFor(profile, msg.Model)
+			if !allowed {
+				rejected := make([]WSStandbyLane, len(lanes))
+				for i, lane := range lanes {
+					rejected[i] = WSStandbyLane{
+						Lane:   lane,
+						Reason: fmt.Sprintf("Model %q is not accepted by this hive (accepted: %s)", msg.Model, strings.Join(accepted, ", ")),
+					}
+				}
+				_ = s.contributor.send(WSMessage{
+					Type: "standby_ack",
+					Seq:  msg.Seq,
+					Standby: &WSStandby{
+						Rejected: rejected,
+					},
+				})
+				s.h.logger.Info("[contribute-ws] model rejected on standby_declare",
+					"username", profile.GitHubUsername, "model", msg.Model)
+				return
+			}
+			// Also check effort floor if the model change might affect it.
+			if allowed, floor := s.h.checkEffortAllowedFor(profile, backend, effort); !allowed {
+				reason := fmt.Sprintf("Reasoning effort %q is below this hive's floor (%s)", effort, floor)
+				if effort == "" || strings.EqualFold(strings.TrimSpace(effort), "default") {
+					reason = fmt.Sprintf("No reasoning effort specified — this hive requires at least %q", floor)
+				} else if _, known := config.ReasoningEffortMeetsFloor(backend, effort, floor); !known {
+					reason = fmt.Sprintf("Reasoning effort %q is not recognised for backend %q — this hive requires at least %q", effort, backend, floor)
+				}
+				rejected := make([]WSStandbyLane, len(lanes))
+				for i, lane := range lanes {
+					rejected[i] = WSStandbyLane{Lane: lane, Reason: reason}
+				}
+				_ = s.contributor.send(WSMessage{
+					Type: "standby_ack",
+					Seq:  msg.Seq,
+					Standby: &WSStandby{
+						Rejected: rejected,
+					},
+				})
+				s.h.logger.Info("[contribute-ws] reasoning effort rejected on standby_declare",
+					"username", profile.GitHubUsername, "backend", backend, "effort", effort, "floor", floor)
+				return
+			}
+			// Model and effort are accepted; update the connection's model fields.
+			source := sanitizeModelSource(msg.ModelSource)
+			resolved := sanitizeResolvedModel(source, msg.ResolvedModel)
+			s.contributor.mu.Lock()
+			s.contributor.model, s.contributor.modelSource, s.contributor.resolvedModel = msg.Model, source, resolved
+			if s.contributor.profile != nil {
+				s.contributor.profile.Model, s.contributor.profile.ModelSource, s.contributor.profile.ResolvedModel = msg.Model, source, resolved
+			}
+			if effort != "" {
+				s.contributor.reasoningEffort = effort
+				if s.contributor.profile != nil {
+					s.contributor.profile.ReasoningEffort = effort
+				}
+				s.contributor.reasoningEffortSource = sanitizeReasoningEffortSource(msg.ReasoningEffortSource)
+				if s.contributor.profile != nil {
+					s.contributor.profile.ReasoningEffortSource = sanitizeReasoningEffortSource(msg.ReasoningEffortSource)
+				}
+			}
+			s.contributor.mu.Unlock()
+			s.h.logger.Info("[contribute-ws] relay reported accepted model on standby_declare",
+				"username", profile.GitHubUsername, "model", msg.Model)
+		}
+	}
 	now := time.Now().UTC()
 	accepted := make([]WSStandbyLane, 0, len(lanes))
 	rejected := []WSStandbyLane{}
@@ -4752,6 +4831,70 @@ func (s *wsSession) handleReady(msg WSMessage) (stop bool) {
 	}
 	if s.settleModelPending(msg, time.Now()) {
 		return true
+	}
+	// If the relay reports a different model on this ready, re-check it
+	// against the model filter and effort floor (including exceptions).
+	// This handles AGENT_MODEL_ROTATION where a relay connects on an
+	// accepted model and later rotates to one the hive does not accept.
+	if msg.Model != "" {
+		s.contributor.mu.Lock()
+		modelChanged := msg.Model != s.contributor.model
+		profile := s.contributor.profile
+		backend := s.contributor.cliBackend
+		effort := msg.ReasoningEffort
+		if effort == "" {
+			effort = s.contributor.reasoningEffort
+		}
+		s.contributor.mu.Unlock()
+		if modelChanged && profile != nil {
+			allowed, accepted := h.checkModelAllowedFor(profile, msg.Model)
+			if !allowed {
+				taskMsg := h.taskUnavailable(taskUnavailableModelNotAccepted)
+				taskMsg.AcceptedModels = accepted
+				taskMsg.Message = fmt.Sprintf("Model %q is not accepted by this hive", msg.Model)
+				_ = s.contributor.send(*taskMsg)
+				h.logger.Info("[contribute-ws] model rejected on ready",
+					"username", profile.GitHubUsername, "model", msg.Model)
+				return false
+			}
+			// Also check effort floor if the model change might affect it.
+			if allowed, floor := h.checkEffortAllowedFor(profile, backend, effort); !allowed {
+				reason := fmt.Sprintf("Reasoning effort %q is below this hive's floor (%s)", effort, floor)
+				if effort == "" || strings.EqualFold(strings.TrimSpace(effort), "default") {
+					reason = fmt.Sprintf("No reasoning effort specified — this hive requires at least %q", floor)
+				} else if _, known := config.ReasoningEffortMeetsFloor(backend, effort, floor); !known {
+					reason = fmt.Sprintf("Reasoning effort %q is not recognised for backend %q — this hive requires at least %q", effort, backend, floor)
+				}
+				taskMsg := h.taskUnavailable(taskUnavailableModelNotAccepted)
+				taskMsg.Message = reason
+				taskMsg.MinReasoningEffort = floor
+				_ = s.contributor.send(*taskMsg)
+				h.logger.Info("[contribute-ws] reasoning effort rejected on ready",
+					"username", profile.GitHubUsername, "backend", backend, "effort", effort, "floor", floor)
+				return false
+			}
+			// Model and effort are accepted; update the connection's model fields.
+			source := sanitizeModelSource(msg.ModelSource)
+			resolved := sanitizeResolvedModel(source, msg.ResolvedModel)
+			s.contributor.mu.Lock()
+			s.contributor.model, s.contributor.modelSource, s.contributor.resolvedModel = msg.Model, source, resolved
+			if s.contributor.profile != nil {
+				s.contributor.profile.Model, s.contributor.profile.ModelSource, s.contributor.profile.ResolvedModel = msg.Model, source, resolved
+			}
+			if effort != "" {
+				s.contributor.reasoningEffort = effort
+				if s.contributor.profile != nil {
+					s.contributor.profile.ReasoningEffort = effort
+				}
+				s.contributor.reasoningEffortSource = sanitizeReasoningEffortSource(msg.ReasoningEffortSource)
+				if s.contributor.profile != nil {
+					s.contributor.profile.ReasoningEffortSource = sanitizeReasoningEffortSource(msg.ReasoningEffortSource)
+				}
+			}
+			s.contributor.mu.Unlock()
+			h.logger.Info("[contribute-ws] relay reported accepted model on ready",
+				"username", profile.GitHubUsername, "model", msg.Model)
+		}
 	}
 	s.contributor.mu.Lock()
 	// #12805: the scope version this ready was sent under; selection only
