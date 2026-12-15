@@ -44,13 +44,15 @@ func Normalize(value string) string {
 // "claude-opus-5"), a ":variant" suffix ("gpt-5.6-sol:high" → "gpt-5.6-sol"),
 // a dash between two digits ("claude-opus-5-5" → "claude-opus-5.5") and an
 // effort tier a CLI bakes into the id ("gemini-4-neon-medium" →
-// "gemini-4-neon", see tierSuffixes). Unknown stays Unknown.
+// "gemini-4-neon", see tierSuffixes) and a trailing gguf quantization
+// suffix ("ornith-1.5-35b-a3b-gguf-q6-k" → "ornith-1.5-35b-a3b", see
+// StripQuantSuffix). Unknown stays Unknown.
 func Canonical(model string) string {
 	m := Normalize(model)
 	if m == Unknown {
 		return Unknown
 	}
-	m = stripTierSuffix(canonicalID(m))
+	m = StripQuantSuffix(stripTierSuffix(canonicalID(m)))
 	if m == "" {
 		return Unknown
 	}
@@ -72,6 +74,182 @@ func stripTierSuffix(id string) string {
 		return id
 	}
 	return id[:i]
+}
+
+// StripQuantSuffix drops a trailing gguf quantization suffix from a
+// dash-form id ("ornith-1.5-35b-a3b-gguf-q6-k" → "ornith-1.5-35b-a3b", a
+// bare "-gguf" too) so quantizations of one model aggregate as one model
+// in rankings (#4). It anchors on a "gguf" token: without one the tail is
+// left alone, so a bare "-q4" name or a corrupt "-g6-k" tail is never
+// silently merged — ProbableDuplicate links those instead.
+func StripQuantSuffix(id string) string {
+	parts := strings.Split(id, "-")
+	g := -1
+	for i, p := range parts {
+		if p == "gguf" {
+			g = i
+		}
+	}
+	if g < 1 {
+		return id
+	}
+	followers := parts[g+1:]
+	if len(followers) > 3 {
+		return id
+	}
+	for _, f := range followers {
+		if !quantish(f) {
+			return id
+		}
+	}
+	return strings.Join(parts[:g], "-")
+}
+
+// quantish reports whether a token reads as a quantization level: q6,
+// q6_k (the dashboard fold keeps the underscore), iq3, or a lone k/m/s
+// size letter.
+func quantish(tok string) bool {
+	switch tok {
+	case "k", "m", "s":
+		return true
+	}
+	s := tok
+	if len(s) > 1 && s[0] == 'i' {
+		s = s[1:]
+	}
+	if len(s) < 2 || s[0] != 'q' || !isDigit(s[1]) {
+		return false
+	}
+	for i := 2; i < len(s); i++ {
+		if !isDigit(s[i]) && s[i] != '_' {
+			return false
+		}
+	}
+	return true
+}
+
+// ProbableDuplicate reports whether two canonical ids are very likely
+// spellings of one model that no safe fold merges (#4): same first token,
+// at least two shared tokens, and a symmetric difference of one or two
+// tokens, every one of which reads as a variant token (a3b, g6, q6, gguf,
+// k, m). Differing size tokens (9b vs 35b) or MoE tokens (a3b vs a5b) on
+// the two sides veto the pair outright, so distinct dense/MoE or size
+// siblings are never linked. Callers annotate; they do not merge on this.
+func ProbableDuplicate(a, b string) bool {
+	if a == b || a == "" || b == "" {
+		return false
+	}
+	ta, tb := strings.Split(a, "-"), strings.Split(b, "-")
+	if ta[0] != tb[0] {
+		return false
+	}
+	sa, sb := tokenSet(ta), tokenSet(tb)
+	shared, diff := 0, 0
+	for t := range sa {
+		if sb[t] {
+			shared++
+			continue
+		}
+		if !variantLike(t) {
+			return false
+		}
+		diff++
+	}
+	for t := range sb {
+		if sa[t] {
+			continue
+		}
+		if !variantLike(t) {
+			return false
+		}
+		diff++
+	}
+	if shared < 2 || diff < 1 || diff > 2 {
+		return false
+	}
+	if va, okA := sizedValue(ta); okA {
+		if vb, okB := sizedValue(tb); okB && va != vb {
+			return false
+		}
+	}
+	if va, okA := moeValue(ta); okA {
+		if vb, okB := moeValue(tb); okB && va != vb {
+			return false
+		}
+	}
+	return true
+}
+
+func tokenSet(toks []string) map[string]bool {
+	out := make(map[string]bool, len(toks))
+	for _, t := range toks {
+		out[t] = true
+	}
+	return out
+}
+
+// variantLike reports whether a token reads as a spelling-variant fragment
+// rather than name-bearing text: an MoE active-size (a3b), a corrupt
+// quant level (g6), a quant level (q6, iq3), gguf, or a lone k/m.
+func variantLike(tok string) bool {
+	switch tok {
+	case "gguf", "k", "m":
+		return true
+	}
+	if moeLike(tok) {
+		return true
+	}
+	if len(tok) >= 2 && tok[0] == 'g' && allDigits(tok[1:]) {
+		return true
+	}
+	if len(tok) >= 2 && tok[0] == 'q' && allDigits(tok[1:]) {
+		return true
+	}
+	if len(tok) >= 3 && tok[0] == 'i' && tok[1] == 'q' && allDigits(tok[2:]) {
+		return true
+	}
+	return false
+}
+
+// moeLike reports whether a token is an MoE active-parameter size (a3b).
+func moeLike(tok string) bool {
+	return len(tok) >= 3 && tok[0] == 'a' && tok[len(tok)-1] == 'b' && allDigits(tok[1:len(tok)-1])
+}
+
+func moeValue(toks []string) (string, bool) {
+	for _, tok := range toks {
+		if moeLike(tok) {
+			return tok, true
+		}
+	}
+	return "", false
+}
+
+// sizedValue returns the numeric part of the first size token (35b → "35",
+// 1.5b → "1.5"), if any.
+func sizedValue(toks []string) (string, bool) {
+	for _, tok := range toks {
+		if len(tok) < 2 || tok[len(tok)-1] != 'b' {
+			continue
+		}
+		body := tok[:len(tok)-1]
+		if body == "" || body[0] == '.' || body[len(body)-1] == '.' {
+			continue
+		}
+		dots, ok := 0, true
+		for i := range len(body) {
+			switch {
+			case body[i] == '.':
+				dots++
+			case !isDigit(body[i]):
+				ok = false
+			}
+		}
+		if ok && dots <= 1 {
+			return body, true
+		}
+	}
+	return "", false
 }
 
 // Auto is the canonical id and vendor of a runtime's auto-selected model:
@@ -234,6 +412,9 @@ func canonicalID(m string) string {
 	parts := strings.Split(strings.Trim(m, "-"), "-")
 	out := make([]string, 0, len(parts))
 	for _, p := range parts {
+		// A trailing dot is a reporting typo, not part of the id
+		// ("gpt-6.2-sol." → "gpt-6.2-sol", #4).
+		p = strings.TrimRight(p, ".")
 		if p == "" {
 			continue
 		}

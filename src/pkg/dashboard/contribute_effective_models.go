@@ -226,6 +226,10 @@ type contributeEffectiveModelRow struct {
 	Heading            string                       `json:"heading,omitempty"`
 	CLI                string                       `json:"cli,omitempty"`
 	ModelSpellings     []string                     `json:"model_spellings,omitempty"`
+	// ProbableDuplicateOf is the canonical id this row is very likely a
+	// second spelling of (#4): set only when that spelling holds strictly
+	// more merged PRs, so a fragment never annotates the main row.
+	ProbableDuplicateOf string                     `json:"probable_duplicate_of,omitempty"`
 	Backend            string                       `json:"backend"`
 	Backends           []string                     `json:"backends,omitempty"`
 	Sources            []governorPRModelSource      `json:"sources,omitempty"`
@@ -847,6 +851,22 @@ func aggregateEffectiveModelsFromPRAggregationSample(prAgg governorPRModelsRespo
 	sortEffectiveModelRows(resp.Insufficient, false)
 	for i := range resp.Ranked {
 		resp.Ranked[i].EffectivenessRank = i + 1
+	}
+	{
+		var entries []probableDupEntry
+		for _, row := range resp.Ranked {
+			entries = append(entries, probableDupEntry{row.Model, row.MergedPRs})
+		}
+		for _, row := range resp.Insufficient {
+			entries = append(entries, probableDupEntry{row.Model, row.MergedPRs})
+		}
+		dups := probableDuplicateMap(entries)
+		for i := range resp.Ranked {
+			resp.Ranked[i].ProbableDuplicateOf = dups[resp.Ranked[i].Model]
+		}
+		for i := range resp.Insufficient {
+			resp.Insufficient[i].ProbableDuplicateOf = dups[resp.Insufficient[i].Model]
+		}
 	}
 	return resp
 }

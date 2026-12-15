@@ -342,6 +342,65 @@ func slicesEqual(a, b []string) bool {
 	return true
 }
 
+// #4: one model arrives as several spellings — trailing dot, gguf quant
+// suffix present or absent — and must fold to one canonical id so merged
+// PRs do not fragment under the ranking minimum.
+func TestCanonicalFoldsQuantSuffixAndTrailingDot(t *testing.T) {
+	const main = "ornith-1.5-35b-a3b"
+	for _, in := range []string{
+		"ornith-1.5-35b-a3b-gguf-q6_k",
+		"ornith-1.5-35b-a3b-gguf",
+		"Ornith-1.5-35B-A3B-GGUF-Q6_K",
+		"lemonade/ornith-1.5-35b-a3b-gguf-q6_k",
+		"ornith-1.5-35b-a3b-gguf-q6-k-low",
+	} {
+		if got := Canonical(in); got != main {
+			t.Errorf("Canonical(%q) = %q, want %q", in, got, main)
+		}
+	}
+	if got := Canonical("ornith-1.5-35b-gguf-q6-k"); got != "ornith-1.5-35b" {
+		t.Errorf("Canonical(missing -a3b) = %q, want ornith-1.5-35b", got)
+	}
+	if got := Canonical("gpt-6.2-sol."); got != "gpt-6.2-sol" {
+		t.Errorf("Canonical(trailing dot) = %q, want gpt-6.2-sol", got)
+	}
+	// No gguf anchor: a quant-looking tail alone never strips, and a bare
+	// -q4 tail is a name, not a quantization.
+	for in, want := range map[string]string{
+		"ornith-1.5-35b-a3b-g6-k": "ornith-1.5-35b-a3b-g6-k",
+		"some-model-q4":           "some-model-q4",
+	} {
+		if got := Canonical(in); got != want {
+			t.Errorf("Canonical(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestProbableDuplicate(t *testing.T) {
+	yes := [][2]string{
+		{"ornith-1.5-35b", "ornith-1.5-35b-a3b"},
+		{"ornith-1.5-35b-a3b-g6-k", "ornith-1.5-35b-a3b"},
+	}
+	for _, p := range yes {
+		if !ProbableDuplicate(p[0], p[1]) || !ProbableDuplicate(p[1], p[0]) {
+			t.Errorf("ProbableDuplicate(%q,%q) = false, want true", p[0], p[1])
+		}
+	}
+	no := [][2]string{
+		{"ornith-1.5-35b-a3b", "ornith-1.5-35b-a5b"},
+		{"ornith-1.5-9b-a3b", "ornith-1.5-35b-a3b"},
+		{"ornith-1.5-35b-a3b", "ornith-2.0-35b-a3b"},
+		{"ornith-1.5-35b-a3b", "ornith-1.5-35b-a3b"},
+		{"gpt-6.2-sol", "claude-sonnet-5.5"},
+		{"ornith-1.5-35b", "ornith-1.5-35b-a3b-g6-k"},
+	}
+	for _, p := range no {
+		if ProbableDuplicate(p[0], p[1]) {
+			t.Errorf("ProbableDuplicate(%q,%q) = true, want false", p[0], p[1])
+		}
+	}
+}
+
 func TestIsOrchestrator(t *testing.T) {
 	for _, in := range []string{"gemini-pro-orchestrator", "Gemini-Pro-Orchestrator-Neon", "google/gemini-pro-orchestrator-argon"} {
 		if !IsOrchestrator(in) {
