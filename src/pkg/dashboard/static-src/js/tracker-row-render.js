@@ -218,11 +218,13 @@
       // a secondary row of a shared PR gets only the chip that links to its
       // primary. Guarded: the harnesses load helpers by name.
       const gate = typeof stageTrackerHumanGateHtml === 'function' ? stageTrackerHumanGateHtml(item, shown, nowMs, subRows, { sharedUnder }) : '';
-      // The desktop row's tail (the human note, current-stage caption, event,
-      // execution/review notes, notes panel and nested PR sub-rows) is shared
-      // with the phone row, so a phone render keeps every panel the strip
-      // layout has. The phone row itself is built by tracker-row-phone.js.
-      const rowTail = humanNote
+      // The desktop row's tail (the one-line result of the row's last
+      // action, human note, current-stage caption, event, execution/review
+      // notes, notes panel and nested PR sub-rows) is shared with the phone
+      // row, so a phone render keeps every panel the strip layout has. The
+      // phone row itself is built by tracker-row-phone.js.
+      const actedStatus = typeof stageTrackerActedStatusHtml === 'function' ? stageTrackerActedStatusHtml(item, nowMs) : '';
+      const rowTail = actedStatus + humanNote
         + (typeof stageTrackerCurrentStageHtml === 'function' ? stageTrackerCurrentStageHtml(shown, stages, range, nowMs) : '')
         + (typeof stageTrackerPreparationCommentHtml === 'function' ? stageTrackerPreparationCommentHtml(shown, noteCtx, rowKey) : typeof stageTrackerEventHtml === 'function' ? stageTrackerEventHtml(rowKey, noteCtx) : '')
         + (typeof stageTrackerExecutionHtml === 'function' ? stageTrackerExecutionHtml(shown) : '')

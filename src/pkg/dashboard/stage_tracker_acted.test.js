@@ -3,9 +3,10 @@
 // wears a history badge (clock + counter-clockwise arrow, never a ✓: the
 // tick read as "done") whose in-app tooltip names the action, when, the outcome
 // and the current stage; amber once the row has sat at the same stage past
-// the window; a Decisions filter narrows to awaiting / acted / stuck. The
-// functions are lifted straight out of index.html so this runs against the
-// shipped source.
+// the window; a Decisions filter narrows to awaiting / acted / stuck. For a
+// few minutes after an action the row also carries a one-line result of its
+// own, so the outcome outlives the toast. The functions are lifted straight
+// out of index.html so this runs against the shipped source.
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
@@ -36,6 +37,12 @@ const src = [
   pick(/function stageTrackerActedLabel\(action\) \{[^\n]*\n/, 'stageTrackerActedLabel'),
   pick(/function stageTrackerActedSource\(item\) \{[\s\S]*?\n    \}\n/, 'stageTrackerActedSource'),
   pick(/function stageTrackerActedState\(action, nowMs\) \{[\s\S]*?\n    \}\n/, 'stageTrackerActedState'),
+  pick(/function stageTrackerActedRowState\(item, nowMs\) \{[\s\S]*?\n    \}\n/, 'stageTrackerActedRowState'),
+  pick(/const STAGE_TRACKER_ACTED_STATUS_MAX_S = [^\n]*\n/, 'STAGE_TRACKER_ACTED_STATUS_MAX_S'),
+  pick(/const STAGE_TRACKER_ACTED_STATUS_WORD = \{[\s\S]*?\n    \};\n/, 'STAGE_TRACKER_ACTED_STATUS_WORD'),
+  pick(/const STAGE_TRACKER_ACTED_STATUS_GLYPH = [^\n]*\n/, 'STAGE_TRACKER_ACTED_STATUS_GLYPH'),
+  pick(/function stageTrackerActedStatus\(item, nowMs\) \{[\s\S]*?\n    \}\n/, 'stageTrackerActedStatus'),
+  pick(/function stageTrackerActedStatusHtml\(item, nowMs\) \{[\s\S]*?\n    \}\n/, 'stageTrackerActedStatusHtml'),
   pick(/function stageTrackerActedAgo\(ms\) \{[\s\S]*?\n    \}\n/, 'stageTrackerActedAgo'),
   pick(/function stageTrackerActedOutcomeWords\(action\) \{[\s\S]*?\n    \}\n/, 'stageTrackerActedOutcomeWords'),
   pick(/function stageTrackerActedStageName\(n\) \{[\s\S]*?\n    \}\n/, 'stageTrackerActedStageName'),
@@ -47,7 +54,7 @@ const src = [
   pick(/function stageTrackerActedBadgeHtml\(item, nowMs\) \{[\s\S]*?\n    \}\n/, 'stageTrackerActedBadgeHtml'),
   pick(/function stageTrackerActedMatches\(item, mode, nowMs\) \{[\s\S]*?\n    \}\n/, 'stageTrackerActedMatches'),
 ].join('\n');
-const api = new Function(src + '; return { plain: stageTrackerActedPlain, state: stageTrackerActedState, tip: stageTrackerActedTip, badge: stageTrackerActedBadgeHtml, matches: stageTrackerActedMatches, source: stageTrackerActedSource };')();
+const api = new Function(src + '; return { plain: stageTrackerActedPlain, state: stageTrackerActedState, rowState: stageTrackerActedRowState, tip: stageTrackerActedTip, badge: stageTrackerActedBadgeHtml, status: stageTrackerActedStatus, statusHtml: stageTrackerActedStatusHtml, matches: stageTrackerActedMatches, source: stageTrackerActedSource };')();
 
 const NOW = Date.parse('2026-10-28T16:00:00Z');
 function act(over) {
@@ -212,4 +219,38 @@ test('no-op outcome still shows the badge and says what hive had already decided
   assert.match(tip, /still blocked: a reviewer requested changes; needs a new commit/, 'lane slug translated to plain words');
   assert.doesNotMatch(tip, /contributor-lane/);
   assert.match(tip, /Options: Merge as maintainer · Send back for a new commit\./, 'offers the other enabled options, not the one just taken nor disabled ones');
+});
+
+test('the row keeps a one-line result of its last action for a few minutes', () => {
+  // A landed action: what you did, then what the row is doing now.
+  const released = row({ last_operator_action: act({ action: 'release', outcome: 'applied', detail: 'unparked' }) });
+  assert.deepStrictEqual(api.status(released, NOW), { state: 'waiting', text: '✓ Released to scanner · waiting for pickup' });
+  assert.strictEqual(api.statusHtml(released, NOW), '<p class="ham-acted-status ham-acted-status-waiting">✓ Released to scanner · waiting for pickup</p>');
+  // Addressed: the row names the stage it reached.
+  assert.strictEqual(api.status(row({ stage: 100, last_operator_action: act({ action: 'merge-now', state: 'addressed' }) }), NOW).text, '✓ Merged · now at Merged');
+  // An action still being carried out keeps the hive's own progress words.
+  assert.strictEqual(api.status(row({ last_operator_action: act({ action: 'adopt', state: 'executing', progress: 'adopted as #15123' }) }), NOW).text, '✓ Adopted · adopted as #15123');
+  // Still at the same stage past the window: the line stays and says what is
+  // in the way — it is the only cue left once the toast is gone.
+  assert.strictEqual(api.status(row({ last_operator_action: act({ action: 'let-hive-decide', state: 'stuck', at: new Date(NOW - 42 * 60000).toISOString() }) }), NOW).text, '⚠ Decision recorded · still at Merge gate — waiting on merge gate');
+  // A failure and a no-op both name themselves, never a success word.
+  assert.strictEqual(api.status(row({ last_operator_action: act({ outcome: 'failed', detail: 'github 502', state: 'failed' }) }), NOW).text, '✗ Approve failed · github 502');
+  assert.strictEqual(api.status(row({ last_operator_action: act({ outcome: 'no-op', detail: 'the hive had already decided' }) }), NOW).text, '⚠ Nothing changed · the hive had already decided');
+  // Escaped, and the state class rides the line.
+  const escaped = api.statusHtml(row({ last_operator_action: act({ outcome: 'failed', detail: 'a & b', state: 'failed' }) }), NOW);
+  assert.strictEqual(escaped, '<p class="ham-acted-status ham-acted-status-failed">✗ Approve failed · a &' + 'amp; b</p>');
+});
+
+test('the result line goes quiet once the window passes, and on a row with no action', () => {
+  // Landed and moved on: the row's own cues carry it from here.
+  const old = row({ last_operator_action: act({ at: new Date(NOW - 6 * 60000).toISOString() }) });
+  assert.strictEqual(api.status(old, NOW), null);
+  assert.strictEqual(api.statusHtml(old, NOW), '');
+  // Still held past the window: it stays.
+  assert.strictEqual(api.status(row({ last_operator_action: act({ action: 'let-hive-decide', state: 'stuck', at: new Date(NOW - 42 * 60000).toISOString() }) }), NOW).state, 'stuck');
+  assert.strictEqual(api.status({ repo: 'r', number: 1, kind: 'pr', stage: 85 }, NOW), null);
+  assert.strictEqual(api.statusHtml({ repo: 'r', number: 1, kind: 'pr', stage: 85 }, NOW), '');
+  // The badge itself is unchanged by the line: same state, same history mark.
+  assert.strictEqual(api.rowState(row(), NOW), 'waiting');
+  assert.strictEqual(api.rowState(row({ stage: 100, last_operator_action: act({ state: 'addressed' }) }), NOW), 'addressed');
 });

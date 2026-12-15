@@ -367,6 +367,14 @@
     .config-info.ham-acted.ham-acted-blocked { border-style: dashed; background: color-mix(in srgb, var(--yellow) 16%, transparent); border-color: color-mix(in srgb, var(--yellow) 60%, transparent); color: var(--yellow); }
     .config-info.ham-acted.ham-acted-blocked:hover, .config-info.ham-acted.ham-acted-blocked:focus-visible { background: var(--yellow); border-color: var(--yellow); color: var(--bg); }
     .ham-acted-tip { white-space: normal; text-align: left; font-weight: 400; }
+    /* The row's one-line result of its last action (upstream item 24141,
+       P1-3): the result toast's message kept on the row for a few minutes,
+       so a row sent back to "Needs human" by an action that changed nothing
+       says what is still in the way instead of hiding it in the badge's
+       tooltip. Neutral at rest, the same state tints the badge uses. */
+    .ham-acted-status { margin: 0; padding: 0 var(--sp-3); font-size: var(--fs-xs); color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .ham-acted-status-stuck, .ham-acted-status-blocked { color: var(--yellow); }
+    .ham-acted-status-failed { color: var(--red); }
     /* Sentinel-flagged PR, #13535 follow-up: the chip beside needs rebase /
        regressed, and the human-decision chevron itself when its word
        reads "Sentinel alert · needs human". Danger-tinted from the
