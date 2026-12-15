@@ -18,7 +18,7 @@ const needsHumanSourceFiledForHelp = "filed-for-help"
 
 // stageTrackerFiledForHelpHumanReason is the short chevron ask when a
 // filed-for-help issue cannot be claimed by anyone in the hive.
-const stageTrackerFiledForHelpHumanReason = "remove filed-for-help marker"
+const stageTrackerFiledForHelpHumanReason = "let <filer> work on it?"
 
 // stageTrackerFiledForHelpStuckReason returns the reason line when an
 // actionable issue is stuck on its filed-for-help marker, or "" otherwise.
