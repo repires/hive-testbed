@@ -147,8 +147,15 @@ func TestGNOMEPackagesRenderForShell45AndLater(t *testing.T) {
 	for _, id := range WidgetIDs() {
 		pkg := render(t, TargetGNOME, id)
 		wantUUID := "hive-nord-" + id + "@hivecommons.org"
-		if pkg.Name != wantUUID || pkg.ID != wantUUID || pkg.Extension() != ".zip" {
-			t.Errorf("%s: name=%q id=%q ext=%q", id, pkg.Name, pkg.ID, pkg.Extension())
+		wantName := wantUUID + " (Hive knuckle)"
+		if pkg.Name != wantName {
+			t.Errorf("%s: name=%q want %q", id, pkg.Name, wantName)
+		}
+		if pkg.ID != wantUUID {
+			t.Errorf("%s: id=%q want %q", id, pkg.ID, wantUUID)
+		}
+		if pkg.Extension() != ".zip" {
+			t.Errorf("%s: ext=%q want %q", id, pkg.Extension(), ".zip")
 		}
 		want := []string{"config.js", "extension.js", "hive-widget-core.js", "metadata.json", "prefs.js", "schemas/org.gnome.shell.extensions.hive-" + id + ".gschema.xml", "stylesheet.css"}
 		if got := fileNames(pkg); !slices.Equal(got, want) {
