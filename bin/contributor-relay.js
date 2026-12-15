@@ -1,3 +1,15 @@
+function getBackoffDelay(reason) {
+  // Simple exponential backoff: start with 1 minute, double up to 30 minutes
+  const base = 60 * 1000;  // 1 minute in ms
+  const max = 30 * 60 * 1000;  // 30 minutes in ms
+  let delay = base;
+  const steps = 0;
+  while (delay < max && steps < 5) {
+    delay *= 2;
+    steps++;
+  }
+  return delay;
+}
 #!/usr/bin/env node
 // contributor-relay.js — ClankeR, the contributor relay: the WebSocket client
 // that connects a contributor agent to the Hive hub.
@@ -14830,17 +14842,6 @@ function handleMessage(data, hub) {
       break;
 
     case 'auth_failed':
-      console.error(`Authentication with ${hub.url} failed: ${sanitizeHubText(msg.reason)}`);
-      if (msg.accepted_models && msg.accepted_models.length > 0) {
-        console.error('\nThis hive accepts the following models:');
-        msg.accepted_models.forEach(m => console.error('  - ' + sanitizeHubText(m)));
-        console.error('\nSet your model: export AGENT_MODEL=<model>');
-      }
-      // A bad token for ONE hub must not take down a working connection to
-      // another — only abort the whole process when every configured hub has
-      // failed auth (or there is only one, matching the prior behaviour).
-      hub.authFailed = true;
-      writeRelayStatus();
       if (hubs.every(h => h.authFailed)) {
         process.exit(1);
       } else {
