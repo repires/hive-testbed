@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/internal/testutil"
 	"github.com/hivecommons/hive/pkg/agentaudit"
 )
 
@@ -246,4 +247,60 @@ func TestRelayAudit_NilServerIsANoop(t *testing.T) {
 	conn := &ContributorConnection{profile: &ContributorProfile{GitHubUsername: "ben"}}
 	hub.auditRelay(conn, agentaudit.AuditRelayConnected, nil, "backend", "claude")
 	hub.auditRelayAs("ben", "", agentaudit.AuditRelayRejected, nil, "reason", "revoked")
+}
+
+// repires/hive-testbed#11: a refused relay retries more than once a second;
+// its refusals must fold into one row per window carrying the count and the
+// refused model, backend and session — not one row per attempt.
+func TestRelayRejected_CollapsesRepeatedRefusals(t *testing.T) {
+	old := relayRejectedWindow
+	relayRejectedWindow = 50 * time.Millisecond
+	t.Cleanup(func() { relayRejectedWindow = old })
+	hub, _ := covK2Hub(t)
+
+	for range 100 {
+		hub.auditRelayRejected("ben", "", "gpt-disallowed", "claude", "s1", "model_not_accepted")
+	}
+	// A refusal for a different model or a different session is a different
+	// stream and keeps its own row.
+	hub.auditRelayRejected("ben", "", "other-model", "claude", "s1", "model_not_accepted")
+	hub.auditRelayRejected("ben", "", "gpt-disallowed", "claude", "s2", "model_not_accepted")
+
+	testutil.Eventually(t, 5*time.Second, func() bool {
+		return len(relayAuditEntries(t, hub, agentaudit.AuditRelayRejected)) == 3
+	}, "want 3 collapsed relay_rejected rows")
+
+	rows := relayAuditEntries(t, hub, agentaudit.AuditRelayRejected)
+	find := func(wants ...string) AuditEntry {
+		t.Helper()
+		for _, r := range rows {
+			ok := true
+			for _, w := range wants {
+				if !strings.Contains(r.Detail, w) {
+					ok = false
+					break
+				}
+			}
+			if ok {
+				return r
+			}
+		}
+		t.Fatalf("no relay_rejected row containing %q; rows: %+v", wants, rows)
+		return AuditEntry{}
+	}
+
+	main := find("count=100", "model=gpt-disallowed", "backend=claude", "session=s1", "reason=model_not_accepted")
+	if main.User != "ben" {
+		t.Errorf("row user = %q, want ben", main.User)
+	}
+	for _, r := range []AuditEntry{
+		find("model=other-model", "session=s1"),
+		find("model=gpt-disallowed", "session=s2"),
+	} {
+		// "count=1" is a substring of "count=100"; the single-refusal rows
+		// must carry neither the folded count nor each other's identity.
+		if !strings.Contains(r.Detail, "count=1") || strings.Contains(r.Detail, "count=100") {
+			t.Errorf("single-refusal row detail %q, want count=1 only", r.Detail)
+		}
+	}
 }

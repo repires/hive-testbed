@@ -1697,7 +1697,11 @@ type ContributeWSHub struct {
 	// authFails folds missing/invalid token failures into a rate-limited
 	// summary log (hivecommons/hive#24132).
 	authFails authFailTracker
-	seq       int
+	// relayRejects folds repeated relay refusals into one relay_rejected
+	// audit row per contributor, session, model, backend and reason per
+	// window, with their count (repires/hive-testbed#11).
+	relayRejects relayRejectedTracker
+	seq          int
 	// admissionSkipLogged maps an item key to the last admission refusal
 	// selectTask logged for it, so an unchanged refusal is logged once rather
 	// than on every pass. Its own mutex for the same reason as unmintableMu.
@@ -3891,7 +3895,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 	}
 
 	if profile.TrustTier == "revoked" {
-		h.auditRelayAs(profile.GitHubUsername, "", agentaudit.AuditRelayRejected, nil, "reason", "revoked")
+		h.auditRelayRejected(profile.GitHubUsername, "", msg.Model, msg.CLIBackend, msg.Session, "revoked")
 		_ = sendJSON(s.conn, WSMessage{Type: "auth_failed", Reason: "Access has been revoked"})
 		closeWithReason(s.conn, websocket.ClosePolicyViolation, "access has been revoked")
 		return true
@@ -3906,7 +3910,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 	} else if !allowed {
 		_ = sendJSON(s.conn, WSMessage{Type: "auth_failed", Reason: modelRefusalReason(msg.Model), AcceptedModels: acceptedModels})
 		h.logger.Info("[contribute-ws] model rejected", "username", profile.GitHubUsername, "model", msg.Model)
-		h.auditRelayAs(profile.GitHubUsername, "", agentaudit.AuditRelayRejected, nil, "reason", "model_not_accepted")
+		h.auditRelayRejected(profile.GitHubUsername, "", msg.Model, msg.CLIBackend, msg.Session, "model_not_accepted")
 		closeWithReason(s.conn, websocket.ClosePolicyViolation, "model not accepted by this hive")
 		return true
 	}
@@ -3923,7 +3927,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		}
 		_ = sendJSON(s.conn, WSMessage{Type: "auth_failed", Reason: reason, MinReasoningEffort: floor})
 		h.logger.Info("[contribute-ws] reasoning effort rejected", "username", profile.GitHubUsername, "backend", msg.CLIBackend, "effort", msg.ReasoningEffort, "floor", floor)
-		h.auditRelayAs(profile.GitHubUsername, "", agentaudit.AuditRelayRejected, nil, "reason", "effort_below_floor")
+		h.auditRelayRejected(profile.GitHubUsername, "", msg.Model, msg.CLIBackend, msg.Session, "effort_below_floor")
 		closeWithReason(s.conn, websocket.ClosePolicyViolation, "reasoning effort below this hive's floor")
 		return true
 	}
@@ -3939,7 +3943,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		if ok, reason := h.roleClaimAllowed(probeContributor, requestedRole); !ok {
 			_ = sendJSON(s.conn, WSMessage{Type: "auth_failed", Reason: reason, Role: requestedRole})
 			h.logRoleClaimRejected(profile.GitHubUsername, profile.TrustTier, requestedRole, reason)
-			h.auditRelayAs(profile.GitHubUsername, "", agentaudit.AuditRelayRejected, nil, "reason", "role_claim_rejected")
+			h.auditRelayRejected(profile.GitHubUsername, "", msg.Model, msg.CLIBackend, msg.Session, "role_claim_rejected")
 			closeWithReason(s.conn, websocket.ClosePolicyViolation, "agent role claim rejected")
 			return true
 		}
