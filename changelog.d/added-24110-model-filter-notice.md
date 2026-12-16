@@ -1,0 +1,1 @@
+- contribute: the contributor page (onboarding and operations policy card), the relay's model-refusal output, and `/api/contribute/status` show the models this hub accepts as readable names, with the effort floor and a link to request a different model (#24110)

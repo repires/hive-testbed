@@ -5044,6 +5044,28 @@ function sanitizeHubText(raw) {
     : clean;
 }
 
+// #24110: a hive whose Model Filter refuses this relay prints its accepted-model
+// notice: the READABLE names it sent (a pattern such as /claude-(opus|sonnet)-5/
+// is not something anyone can put in AGENT_MODEL, so the raw patterns only stand
+// in for hives that sent no names), and then where to ask for a different model.
+// Returns the printer's stream: console.error on a hard auth_failed exit (the
+// contributor has to act or give up), console.log on a live connection that just
+// will not get work.
+function printModelRefusalNotice(msg, out) {
+  const patterns = Array.isArray(msg.accepted_models) ? msg.accepted_models : [];
+  const sent = Array.isArray(msg.accepted_model_names) ? msg.accepted_model_names : [];
+  const names = sent.length > 0 ? sent : patterns;
+  if (names.length > 0) {
+    out('\nThis hive accepts the following models:');
+    names.forEach(m => out('  - ' + sanitizeHubText(m)));
+    if (sent.length === 0) out('\nSet your model: export AGENT_MODEL=<model>');
+  }
+  if (msg.model_request_url) {
+    const url = sanitizeHubText(String(msg.model_request_url));
+    if (url) out('\nWant to use a different model? Put in a request with a maintainer: ' + url);
+  }
+}
+
 function formatHubAnnouncementLine(hub, ann) {
   const text = ann && typeof ann.text === 'string' ? sanitizeHubText(ann.text) : '';
   if (!ann || !ann.id || !text) return '';
@@ -14831,11 +14853,7 @@ function handleMessage(data, hub) {
 
     case 'auth_failed':
       console.error(`Authentication with ${hub.url} failed: ${sanitizeHubText(msg.reason)}`);
-      if (msg.accepted_models && msg.accepted_models.length > 0) {
-        console.error('\nThis hive accepts the following models:');
-        msg.accepted_models.forEach(m => console.error('  - ' + sanitizeHubText(m)));
-        console.error('\nSet your model: export AGENT_MODEL=<model>');
-      }
+      printModelRefusalNotice(msg, line => console.error(line));
       // A bad token for ONE hub must not take down a working connection to
       // another — only abort the whole process when every configured hub has
       // failed auth (or there is only one, matching the prior behaviour).
@@ -15350,6 +15368,10 @@ function handleMessage(data, hub) {
             const why = describeFilteredCounts(hub.noWorkFiltered);
             if (why) console.log(why);
             if (msg.message) console.log(sanitizeHubText(msg.message));
+            // #24110: a model refusal the hub declined to assign for (a relay
+            // that switched models live) carries the same accepted-models
+            // notice an auth_failed does — print it here too.
+            if (msg.accepted_models) printModelRefusalNotice(msg, line => console.log(line));
           }
           setQueueState(said.state);
           maybeAnnounceAllEmpty();
@@ -15365,6 +15387,7 @@ function handleMessage(data, hub) {
       // app_not_installed names the org and the install link the operator must
       // use). Print it so the contributor knows whether the fix is theirs.
       if (msg.message) console.log(sanitizeHubText(msg.message));
+      if (msg.accepted_models) printModelRefusalNotice(msg, line => console.log(line));
       scheduleReadyRetry(hub, 'task_unavailable');
       break;
 

@@ -359,22 +359,29 @@ func (s *Server) handleGovernorConfigGet(w http.ResponseWriter, r *http.Request)
 			// show the auto-update policy the reporter went looking for (#6962).
 			// Empty means the spoke does not know its schedule; the UI renders
 			// that as an explicit "unknown", never a guess.
-			"auto_upgrade_mode":                  cfg.Hub.AutoUpgradeMode,
-			"snapshot_interval_min":              cfg.Hub.SnapshotIntervalMin,
-			"contribute_suspended":               cfg.Hub.ContributeSuspended,
-			"contribute_wall_enabled":            cfg.Hub.ContributeWallEnabled,
-			"contribute_wall_retention_days":     cfg.Hub.ContributeWallRetentionDays,
-			"contribute_titles_mode":             cfg.Hub.ContributeTitlesMode,
-			"contribute_authors_mode":            cfg.Hub.ContributeAuthorsMode,
-			"contribute_labels_mode":             cfg.Hub.ContributeLabelsMode,
-			"contribute_allow_labels":            cfg.Hub.ContributeAllowLabels,
-			"contribute_deny_labels":             cfg.Hub.ContributeDenyLabels,
-			"contribute_skip_labels":             cfg.Hub.ContributeSkipLabelPatterns(),
-			"contribute_needs_decision_label":    cfg.Hub.ContributeNeedsDecisionLabelOrDefault(),
-			"contribute_deny_titles":             cfg.Hub.ContributeDenyTitles,
-			"contribute_deny_authors":            cfg.Hub.ContributeDenyAuthors,
-			"contribute_allow_models":            cfg.Hub.ContributeAllowModels,
-			"contribute_reject_unknown_models":   cfg.Hub.ContributeRejectUnknownModels,
+			"auto_upgrade_mode":                cfg.Hub.AutoUpgradeMode,
+			"snapshot_interval_min":            cfg.Hub.SnapshotIntervalMin,
+			"contribute_suspended":             cfg.Hub.ContributeSuspended,
+			"contribute_wall_enabled":          cfg.Hub.ContributeWallEnabled,
+			"contribute_wall_retention_days":   cfg.Hub.ContributeWallRetentionDays,
+			"contribute_titles_mode":           cfg.Hub.ContributeTitlesMode,
+			"contribute_authors_mode":          cfg.Hub.ContributeAuthorsMode,
+			"contribute_labels_mode":           cfg.Hub.ContributeLabelsMode,
+			"contribute_allow_labels":          cfg.Hub.ContributeAllowLabels,
+			"contribute_deny_labels":           cfg.Hub.ContributeDenyLabels,
+			"contribute_skip_labels":           cfg.Hub.ContributeSkipLabelPatterns(),
+			"contribute_needs_decision_label":  cfg.Hub.ContributeNeedsDecisionLabelOrDefault(),
+			"contribute_deny_titles":           cfg.Hub.ContributeDenyTitles,
+			"contribute_deny_authors":          cfg.Hub.ContributeDenyAuthors,
+			"contribute_allow_models":          cfg.Hub.ContributeAllowModels,
+			"contribute_reject_unknown_models": cfg.Hub.ContributeRejectUnknownModels,
+			// #24110: the accepted-models notice. The display names are surfaced
+			// NORMALIZED (split, trimmed, deduped) so the settings field shows the
+			// stored list, and the request URL is surfaced RESOLVED (the default
+			// primary-repo link when unset) exactly like the cooldown period, so
+			// the owner sees the link a contributor actually gets.
+			"contribute_model_display_names":     config.NormalizeContributeModelDisplayNames(cfg.Hub.ContributeModelDisplayNames),
+			"contribute_model_request_url":       cfg.Hub.ModelRequestURL(),
 			"contribute_min_reasoning_effort":    cfg.Hub.ContributeMinReasoningEffort,
 			"contribute_reject_unknown_effort":   cfg.Hub.ContributeRejectUnknownEffort,
 			"contribute_reasoning_effort_ladder": config.ReasoningEffortLadder,
@@ -1857,27 +1864,35 @@ func (s *Server) handleGovernorHub(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var body struct {
-		Enabled                        *bool                                  `json:"enabled"`
-		URL                            string                                 `json:"url"`
-		DashboardURL                   string                                 `json:"dashboard_url"`
-		SnapshotURL                    *string                                `json:"snapshot_url"`
-		IsPublic                       *bool                                  `json:"is_public"`
-		AutoSnapshot                   *bool                                  `json:"auto_snapshot"`
-		SnapshotFrameAncestors         []string                               `json:"snapshot_frame_ancestors"`
-		AutoUpgrade                    *bool                                  `json:"auto_upgrade"`
-		ContributeSuspended            *bool                                  `json:"contribute_suspended"`
-		ContributeWallEnabled          *bool                                  `json:"contribute_wall_enabled"`
-		ContributeTitlesMode           *string                                `json:"contribute_titles_mode"`
-		ContributeAuthorsMode          *string                                `json:"contribute_authors_mode"`
-		ContributeLabelsMode           *string                                `json:"contribute_labels_mode"`
-		ContributeAllowLabels          []string                               `json:"contribute_allow_labels"`
-		ContributeDenyLabels           []string                               `json:"contribute_deny_labels"`
-		ContributeSkipLabels           []string                               `json:"contribute_skip_labels"`
-		ContributeNeedsDecisionLabel   *string                                `json:"contribute_needs_decision_label"`
-		ContributeDenyTitles           []string                               `json:"contribute_deny_titles"`
-		ContributeDenyAuthors          []string                               `json:"contribute_deny_authors"`
-		ContributeAllowModels          []string                               `json:"contribute_allow_models"`
-		ContributeRejectUnknownModels  *bool                                  `json:"contribute_reject_unknown_models"`
+		Enabled                       *bool    `json:"enabled"`
+		URL                           string   `json:"url"`
+		DashboardURL                  string   `json:"dashboard_url"`
+		SnapshotURL                   *string  `json:"snapshot_url"`
+		IsPublic                      *bool    `json:"is_public"`
+		AutoSnapshot                  *bool    `json:"auto_snapshot"`
+		SnapshotFrameAncestors        []string `json:"snapshot_frame_ancestors"`
+		AutoUpgrade                   *bool    `json:"auto_upgrade"`
+		ContributeSuspended           *bool    `json:"contribute_suspended"`
+		ContributeWallEnabled         *bool    `json:"contribute_wall_enabled"`
+		ContributeTitlesMode          *string  `json:"contribute_titles_mode"`
+		ContributeAuthorsMode         *string  `json:"contribute_authors_mode"`
+		ContributeLabelsMode          *string  `json:"contribute_labels_mode"`
+		ContributeAllowLabels         []string `json:"contribute_allow_labels"`
+		ContributeDenyLabels          []string `json:"contribute_deny_labels"`
+		ContributeSkipLabels          []string `json:"contribute_skip_labels"`
+		ContributeNeedsDecisionLabel  *string  `json:"contribute_needs_decision_label"`
+		ContributeDenyTitles          []string `json:"contribute_deny_titles"`
+		ContributeDenyAuthors         []string `json:"contribute_deny_authors"`
+		ContributeAllowModels         []string `json:"contribute_allow_models"`
+		ContributeRejectUnknownModels *bool    `json:"contribute_reject_unknown_models"`
+		// ContributeModelDisplayNames and ContributeModelRequestURL carry the
+		// readable accepted-models notice (#24110). Pointers, like every other
+		// scalar hub key here: an absent key must leave the stored value alone
+		// (this handler is one big PATCH-like PUT used by single-toggle callers),
+		// while an explicit empty string clears the value — an empty display list
+		// falls back to the allowlist patterns, an empty URL to the default link.
+		ContributeModelDisplayNames    *string                                `json:"contribute_model_display_names"`
+		ContributeModelRequestURL      *string                                `json:"contribute_model_request_url"`
 		ContributeMinReasoningEffort   *string                                `json:"contribute_min_reasoning_effort"`
 		ContributeRejectUnknownEffort  *bool                                  `json:"contribute_reject_unknown_effort"`
 		ContributeRepoFilters          map[string]config.ContributeRepoFilter `json:"contribute_repo_filters"`
@@ -2027,6 +2042,24 @@ func (s *Server) handleGovernorHub(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.ContributeRejectUnknownModels != nil {
 		cfg.Hub.ContributeRejectUnknownModels = *body.ContributeRejectUnknownModels
+	}
+	// #24110 accepted-models notice fields. Pointer-guarded like the other scalar
+	// keys: a PUT that does not name them leaves the stored value untouched.
+	if body.ContributeModelDisplayNames != nil {
+		names, err := config.ValidateContributeModelDisplayNames(*body.ContributeModelDisplayNames)
+		if err != nil {
+			jsonError(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		cfg.Hub.ContributeModelDisplayNames = names
+	}
+	if body.ContributeModelRequestURL != nil {
+		requestURL, err := config.ValidateContributeModelRequestURL(*body.ContributeModelRequestURL)
+		if err != nil {
+			jsonError(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		cfg.Hub.ContributeModelRequestURL = requestURL
 	}
 	if body.ContributeMinReasoningEffort != nil {
 		floor, err := config.NormalizeContributeMinReasoningEffort(*body.ContributeMinReasoningEffort)
