@@ -72,6 +72,11 @@ const (
 	// (hivecommons/hive#15381): the row's "Close (read)" action.
 	repoItemDecisionCloseRead = "close-read"
 	repoItemDecisionAdopt     = "adopt"
+	// release-filed-for-help releases a filed-for-help issue to its filer
+	// from the row (#16): the marker drops and the note is attributed to
+	// the maintainer who clicked. On a PR row it resolves the referenced
+	// filed-for-help issue first.
+	repoItemDecisionReleaseFiledForHelp = "release-filed-for-help"
 	// Merge-gate answers on a PR parked at stage/090-ready-for-human-merge
 	// (hivecommons/hive#15078). merge-now merges through the hive's App at
 	// once, attributed to the operator; queue-merge records the operator's
@@ -95,13 +100,14 @@ const (
 	repoItemDecisionMaxBody    = 16 << 10
 	repoItemDecisionMaxComment = 4000
 
-	auditRepoItemDecisionApprove    = "repo_item_decision_approve"
-	auditRepoItemDecisionDirection  = "repo_item_decision_direction"
-	auditRepoItemDecisionModelReply = "repo_item_decision_model_reply"
-	auditRepoItemDecisionClose      = "repo_item_decision_close"
-	auditRepoItemDecisionAdopt      = "repo_item_decision_adopt"
-	auditRepoItemDecisionMerge      = "repo_item_decision_merge"
-	auditRepoItemDecisionQueue      = "repo_item_decision_queue_merge"
+	auditRepoItemDecisionApprove             = "repo_item_decision_approve"
+	auditRepoItemDecisionDirection           = "repo_item_decision_direction"
+	auditRepoItemDecisionModelReply          = "repo_item_decision_model_reply"
+	auditRepoItemDecisionClose               = "repo_item_decision_close"
+	auditRepoItemDecisionAdopt               = "repo_item_decision_adopt"
+	auditRepoItemDecisionReleaseFiledForHelp = "repo_item_decision_release"
+	auditRepoItemDecisionMerge               = "repo_item_decision_merge"
+	auditRepoItemDecisionQueue               = "repo_item_decision_queue_merge"
 
 	// repoItemDecisionAdoptMarker opens the attributed note an Adopt
 	// decision leaves on the PR.
@@ -653,9 +659,67 @@ func (s *Server) handleRepoItemDecision(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		s.handlePullRequestMergeDecision(ctx, w, repoFull, number, user, s.dashboardActorFromRequest(r), decision, comment)
+	case repoItemDecisionReleaseFiledForHelp:
+		s.handleRepoItemReleaseFiledForHelp(ctx, w, repoFull, number, itemType, user, numStr)
 	default:
-		jsonError(w, "unknown decision; want approve, direction, model-reply, close-superseded, close-wontfix, close-read, close-issue, adopt, reroute, re-author, merge-now or queue-merge", http.StatusBadRequest)
+		jsonError(w, "unknown decision; want approve, direction, model-reply, close-superseded, close-wontfix, close-read, close-issue, adopt, reroute, re-author, merge-now, queue-merge or release-filed-for-help", http.StatusBadRequest)
 	}
+}
+
+// handleRepoItemReleaseFiledForHelp answers release-filed-for-help (#16): on
+// an issue row it releases the issue itself; on a PR row it resolves the
+// filed-for-help issue the PR references, then releases that. The release
+// (marker strip + attributed note) is the claim gate's own path,
+// Client.ReleaseFiledForHelp.
+func (s *Server) handleRepoItemReleaseFiledForHelp(ctx context.Context, w http.ResponseWriter, repoFull string, number int, itemType, user, numStr string) {
+	gh := s.deps.GHClient
+	if detail, paused := s.repoWritesPaused(repoFull); paused {
+		jsonStatusResponse(w, http.StatusOK, repoItemDecisionResponse{OK: true, Repo: repoFull, Number: number, Decision: repoItemDecisionReleaseFiledForHelp, Status: rowActionRefused,
+			Result: repoItemCloseRefusedResult(repoFull, number, itemType, detail)})
+		return
+	}
+	targetRepo, targetNum := repoFull, number
+	if itemType == "pr" {
+		body, err := gh.GetPRBody(ctx, repoFull, number)
+		if err != nil {
+			jsonError(w, "reading pull request: "+err.Error(), http.StatusBadGateway)
+			return
+		}
+		target, _, err := gh.FiledForHelpReleaseTarget(ctx, repoFull, body)
+		if err != nil {
+			jsonError(w, "looking up filed-for-help issue: "+err.Error(), http.StatusBadGateway)
+			return
+		}
+		if target == "" {
+			jsonError(w, "this pull request does not reference a filed-for-help issue", http.StatusConflict)
+			return
+		}
+		repoPart, numPart, _ := strings.Cut(target, "#")
+		n, err := strconv.Atoi(numPart)
+		if err != nil || repoPart == "" {
+			jsonError(w, "unparseable filed-for-help reference "+target, http.StatusBadGateway)
+			return
+		}
+		targetRepo, targetNum = repoPart, n
+	}
+	filer, err := gh.ReleaseFiledForHelp(ctx, targetRepo, targetNum, user)
+	switch {
+	case errors.Is(err, ghpkg.ErrFiledForHelpNoMarker):
+		jsonError(w, "no filed-for-help marker on "+targetRepo+"#"+strconv.Itoa(targetNum)+" (already released?)", http.StatusConflict)
+		return
+	case err != nil:
+		jsonError(w, "releasing filed-for-help issue: "+err.Error(), http.StatusBadGateway)
+		return
+	}
+	targetRef := targetRepo + "#" + strconv.Itoa(targetNum)
+	s.audit.LogRecord(user, auditRepoItemDecisionReleaseFiledForHelp, auditDetail("repo", repoFull, "number", numStr, "type", itemType, "target", targetRef, "filer", filer), "", repoFull, number)
+	result := &RowActionResult{
+		Action:  rowActionFiledForHelpReleased,
+		Target:  rowActionTarget(targetRepo, "issue", targetNum),
+		Outcome: "Released to " + filer + ": filed-for-help marker removed from " + targetRef + ", note posted attributed to you.",
+		Next:    filer + " can claim it now; the row refreshes on the next tracker rebuild.",
+	}
+	jsonResponse(w, repoItemDecisionResponse{OK: true, Repo: repoFull, Number: number, Decision: repoItemDecisionReleaseFiledForHelp, Status: "filed-for-help-released", Result: result})
 }
 
 // repoItemMergeDecisionAllowed is the merge bar on top of the repo-hold bar:

@@ -479,6 +479,49 @@ func (c *Client) releaseFiledForHelp(ctx context.Context, repo string, number in
 	}
 }
 
+// ErrFiledForHelpNoMarker reports a release against an issue that carries no
+// filed-for-help marker (already released, or never filed for help).
+var ErrFiledForHelpNoMarker = fmt.Errorf("no filed-for-help marker")
+
+// ReleaseFiledForHelp is the maintainer row action's release: it strips the
+// filed-for-help marker from repo#number and posts a note attributed to by,
+// so the filer named by the marker may claim the issue now. It returns that
+// filer.
+func (c *Client) ReleaseFiledForHelp(ctx context.Context, repo string, number int, by string) (string, error) {
+	if c == nil || c.client == nil {
+		return "", ErrNoGitHubClient
+	}
+	owner, name := c.splitRepo(repo)
+	issue, _, err := c.client.Issues.Get(ctx, owner, name, number)
+	if err != nil {
+		return "", fmt.Errorf("reading %s#%d to release it: %w", repo, number, err)
+	}
+	if issue.IsPullRequest() {
+		return "", fmt.Errorf("%s#%d is a pull request, not an issue", repo, number)
+	}
+	filer := ParseFiledForHelpMarker(issue.GetBody())
+	if filer == "" {
+		return "", fmt.Errorf("%w on %s#%d", ErrFiledForHelpNoMarker, repo, number)
+	}
+	labels := make([]string, 0, len(issue.Labels))
+	for _, l := range issue.Labels {
+		labels = append(labels, l.GetName())
+	}
+	note := fmt.Sprintf("Released to its filer by @%s from the Hive dashboard: the filed-for-help marker was removed, so %s may claim it now.", by, filer)
+	item := c.WritebackItemForIssue(Issue{Number: number, Author: issue.GetUser().GetLogin(), Labels: labels, CreatedAt: issue.GetCreatedAt().Time})
+	if d := c.WritebackAllowed(owner+"/"+name, item, writeback.KindGateComment, note); !d.Allowed {
+		return "", fmt.Errorf("releasing %s#%d refused (%s): %s", repo, number, d.Reason, d.Detail)
+	}
+	body := stripFiledForHelpMarker(issue.GetBody())
+	if _, _, err := c.client.Issues.Edit(ctx, owner, name, number, &gh.IssueRequest{Body: gh.Ptr(body)}); err != nil { // writeback:gated
+		return "", fmt.Errorf("dropping the filed-for-help marker on %s#%d: %w", repo, number, err)
+	}
+	if err := c.CreateIssueComment(ctx, owner+"/"+name, number, note); err != nil { // writeback:gated
+		return "", fmt.Errorf("posting the release note on %s#%d: %w", repo, number, err)
+	}
+	return filer, nil
+}
+
 // issueIsPullRequest reports whether repo#number is a pull request. The
 // comment relay's needs-decision park uses it to refuse PR targets (#12334):
 // the needs-decision label is an issue-queue signal, and on a PR it would

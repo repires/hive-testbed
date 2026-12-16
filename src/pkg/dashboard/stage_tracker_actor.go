@@ -191,7 +191,15 @@ func stageTrackerStageActorOf(it StageTrackerItem, workers map[string]stageTrack
 		}
 		if it.FiledForHelp != "" {
 			// The filer-only claim block (#17299): other agents may still
-			// claim it, so the next move stays the hive's.
+			// claim it, so the next move stays the hive's. With
+			// project.filed_for_help_release_after set the filer gets it
+			// back when the wait elapses; say when, not "never".
+			if !it.filedForHelpReleaseAt.IsZero() {
+				if now.Before(it.filedForHelpReleaseAt) {
+					return set(StageActorHive, "", "filed by "+it.FiledForHelp+" without --claim; project.filed_for_help_release_after hands it back "+it.filedForHelpReleaseAt.UTC().Format(time.RFC3339)+" if nobody else claims it; other agents may claim it meanwhile")
+				}
+				return set(StageActorHive, "", "filed by "+it.FiledForHelp+" without --claim; the release wait elapsed "+it.filedForHelpReleaseAt.UTC().Format(time.RFC3339)+", so its filer may claim it now")
+			}
 			return set(StageActorHive, "", "filed by "+it.FiledForHelp+", which will not be handed it back; other agents may claim it")
 		}
 		return set(StageActorHive, "", "waiting for the scanner to pick it up")

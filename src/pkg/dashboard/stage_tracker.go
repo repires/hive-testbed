@@ -352,6 +352,15 @@ type StageTrackerHop struct {
 	Regressed bool `json:"regressed,omitempty"`
 }
 
+// StageTrackerFiledForHelpRelease is the maintainer row action that
+// releases a filed-for-help issue to its filer: Filer is the agent named by
+// the marker, Target the qualified issue ref (`owner/repo#num`) the marker
+// drops from.
+type StageTrackerFiledForHelpRelease struct {
+	Filer  string `json:"filer"`
+	Target string `json:"target"`
+}
+
 // StageTrackerItem is one open issue or PR on the tracker.
 type StageTrackerItem struct {
 	CIActivity     *StageTrackerActivity `json:"ci_activity,omitempty"`
@@ -529,6 +538,15 @@ type StageTrackerItem struct {
 	NeedsHumanWhy           *StageTrackerNeedsHumanWhy `json:"needs_human_why,omitempty"`
 	FiledForHelp            string                     `json:"filed_for_help,omitempty"`
 	filedForHelpStuckReason string
+	// FiledForHelpRelease names the filer a maintainer may release this
+	// issue (or, on a PR row, the filed-for-help issue its park reason
+	// names) to from the row: one click drops the marker and posts the
+	// release note attributed to the maintainer (issue #16).
+	FiledForHelpRelease *StageTrackerFiledForHelpRelease `json:"filed_for_help_release,omitempty"`
+	// filedForHelpReleaseAt is when project.filed_for_help_release_after
+	// hands a filed-for-help issue back to its filer, zero when no wait is
+	// configured; the actor text reads it (the actor pass has no config).
+	filedForHelpReleaseAt time.Time
 	// OnHold is true when the item wears a hold pill: paused on purpose,
 	// waiting on nobody.
 	OnHold bool `json:"on_hold,omitempty"`

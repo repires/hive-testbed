@@ -15,6 +15,28 @@ import (
 // release. released, when set, is project.filed_for_help_release_after
 // (FiledForHelpReleased): an issue it hands back to its filer is no target.
 func PRFiledForHelpTarget(ctx context.Context, client *gh.Client, fullRepo, text string, agent func() string, released func(createdAt time.Time) bool, origins ...int) (target, filer string, err error) {
+	return filedForHelpTarget(ctx, client, fullRepo, text, func(by string) bool {
+		return FiledForHelpRefusal(by, agent(), false, 0, time.Time{}, time.Time{}) != ""
+	}, released, origins...)
+}
+
+// FiledForHelpMarkerTarget finds a referenced issue carrying a filed-for-help
+// marker, whoever asks: the maintainer release row action's lookup, where the
+// dashboard has already named the filer in its own prompt.
+func FiledForHelpMarkerTarget(ctx context.Context, client *gh.Client, fullRepo, text string, origins ...int) (target, filer string, err error) {
+	return filedForHelpTarget(ctx, client, fullRepo, text, func(by string) bool { return by != "" }, nil, origins...)
+}
+
+// FiledForHelpReleaseTarget is FiledForHelpMarkerTarget on the client's own
+// GitHub client.
+func (c *Client) FiledForHelpReleaseTarget(ctx context.Context, fullRepo, text string) (string, string, error) {
+	if c == nil || c.client == nil {
+		return "", "", ErrNoGitHubClient
+	}
+	return FiledForHelpMarkerTarget(ctx, c.client, fullRepo, text)
+}
+
+func filedForHelpTarget(ctx context.Context, client *gh.Client, fullRepo, text string, match func(by string) bool, released func(createdAt time.Time) bool, origins ...int) (target, filer string, err error) {
 	refs := append(ParseClaimedIssues(text, fullRepo), ParseReferencedIssues(stripMarkdownCode(text), fullRepo)...)
 	for _, n := range origins {
 		refs = append(refs, ClaimedRef{Repo: fullRepo, Issue: n})
@@ -41,7 +63,7 @@ func PRFiledForHelpTarget(ctx context.Context, client *gh.Client, fullRepo, text
 		}
 		// agent() can read the relay audit log: only ask once a marker is seen.
 		by := ParseFiledForHelpMarker(issue.GetBody())
-		if by != "" && FiledForHelpRefusal(by, agent(), false, 0, time.Time{}, time.Time{}) != "" && (released == nil || !released(issue.GetCreatedAt().Time)) {
+		if by != "" && match(by) && (released == nil || !released(issue.GetCreatedAt().Time)) {
 			return fmt.Sprintf("%s#%d", ref.Repo, ref.Issue), by, nil
 		}
 	}
