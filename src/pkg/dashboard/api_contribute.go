@@ -266,6 +266,7 @@ func (s *Server) registerContributeRoutes() {
 	s.mux.HandleFunc("PUT /api/contribute/help-links", s.handleContributeHelpLinks)
 	s.mux.HandleFunc("GET /api/contribute/activity", s.handleContributeActivity)
 	s.mux.HandleFunc("GET /api/contribute/fleet", s.handleContributeFleet)
+	s.mux.HandleFunc("GET /api/contribute/model-check", s.handleContributeModelCheck)
 	// Read-only live event stream for the Operations command center. Under the
 	// /api/contribute* prefix, so isPublicPath (server.go) makes it PUBLIC —
 	// anonymous viewers may subscribe to this read-only info. GET only.
@@ -1122,6 +1123,8 @@ type ContributeAdmissionPolicy struct {
 	AllowModels          []string                               `json:"allow_models,omitempty"`
 	RepoFilters          map[string]config.ContributeRepoFilter `json:"repo_filters,omitempty"`
 	RejectUnknownModels  bool                                   `json:"reject_unknown_models"`
+	AcceptedModelNames   []string                               `json:"accepted_model_names,omitempty"`
+	ModelRequestURL      string                                 `json:"model_request_url,omitempty"`
 	MinReasoningEffort   string                                 `json:"min_reasoning_effort,omitempty"`
 	RejectUnknownEffort  bool                                   `json:"reject_unknown_effort"`
 	SkipAssignedToOthers bool                                   `json:"skip_assigned_to_others"`
@@ -1156,6 +1159,10 @@ func (s *Server) buildContributeAdmissionPolicy() ContributeAdmissionPolicy {
 	p.AllowModels = h.ContributeAllowModels
 	p.RepoFilters = h.ContributeRepoFilters
 	p.RejectUnknownModels = h.ContributeRejectUnknownModels
+	if h.AcceptedModelsEnforced() {
+		p.AcceptedModelNames = h.AcceptedModelNames()
+		p.ModelRequestURL = h.ModelRequestURL()
+	}
 	p.MinReasoningEffort = h.ContributeMinReasoningEffort
 	p.RejectUnknownEffort = h.ContributeRejectUnknownEffort
 	p.SkipAssignedToOthers = h.ContributeSkipAssignedToOthers
@@ -1273,6 +1280,65 @@ func (s *Server) handleContributeFleet(w http.ResponseWriter, r *http.Request) {
 		"human_only_count":  humanOnlyCount,
 		"pane_tail_visible": paneVisible,
 	})
+}
+
+// handleContributeModelCheck answers, before any contributor session starts,
+// whether this hive would accept a named model + reasoning effort (#9). It is
+// the read-only preflight twin of the connect-time gate: it reuses
+// checkModelAllowed/checkEffortAllowed so the pattern semantics cannot drift
+// from the real gate. Per-contributor exceptions (checkModelAllowedFor in
+// contribute_model_exception.go) are intentionally NOT consulted: there is no
+// contributor identity before connect, so an excepted contributor may be told
+// to switch here and still be admitted at connect — the connect-time check
+// remains the authoritative gate. GET only, public (under /api/contribute),
+// no side effects.
+func (s *Server) handleContributeModelCheck(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	model, backend, effort := q.Get("model"), q.Get("backend"), q.Get("effort")
+	resp := map[string]any{
+		"accepted": true,
+		"reason":   "",
+		"model":    model,
+		"backend":  backend,
+		"effort":   effort,
+	}
+	if s.contributeHub == nil {
+		jsonResponse(w, resp)
+		return
+	}
+	accepted, allow := s.contributeHub.checkModelAllowed(model)
+	if s.deps != nil && s.deps.Config != nil {
+		h := s.deps.Config.Hub
+		resp["accepted_models"] = append([]string(nil), h.ContributeAllowModels...)
+		if h.AcceptedModelsEnforced() {
+			resp["accepted_model_names"] = h.AcceptedModelNames()
+		}
+		resp["model_request_url"] = h.ModelRequestURL()
+		if config.ReasoningEffortRank(h.ContributeMinReasoningEffort) >= 0 {
+			resp["min_reasoning_effort"] = h.ContributeMinReasoningEffort
+		}
+	}
+	if !accepted {
+		resp["accepted"] = false
+		if model == "" {
+			resp["reason"] = "model_not_reported"
+		} else {
+			resp["reason"] = "model_not_accepted"
+			resp["accepted_models"] = append([]string(nil), allow...)
+		}
+		jsonResponse(w, resp)
+		return
+	}
+	if ok, floor := s.contributeHub.checkEffortAllowed(backend, effort); !ok {
+		resp["accepted"] = false
+		resp["min_reasoning_effort"] = floor
+		if _, known := config.ReasoningEffortMeetsFloor(backend, effort, floor); known {
+			resp["reason"] = "effort_below_minimum"
+		} else {
+			resp["reason"] = "effort_unknown"
+		}
+	}
+	jsonResponse(w, resp)
 }
 
 // handleContributeQueue serves the read-only ready-work QUEUE — the admissible

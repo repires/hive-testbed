@@ -97,6 +97,9 @@ export HIVE_CONTRIBUTOR_CLI="$AGENT_BACKEND"
 # shellcheck source=lib/knowledge-export.sh
 source "${SCRIPT_DIR}/lib/knowledge-export.sh"
 
+# shellcheck source=lib/model-preflight.sh
+source "${SCRIPT_DIR}/lib/model-preflight.sh"
+
 # Task-delivery mode (kubestellar/hive#2538). "interactive" (default) launches
 # the CLI in a tmux pane and the relay types tasks into it; "headless" skips the
 # tmux/CLI launch entirely and the relay drives a one-shot CLI per task with no
@@ -678,6 +681,13 @@ if [[ "$AGENT_BACKEND" == "pi" ]]; then
   while IFS= read -r name; do
     if [[ -n "$name" ]]; then unset "$name"; fi
   done < <(node "${SCRIPT_DIR}/pi-backend.js" --unselected-env-names "${AGENT_MODEL}")
+fi
+
+# Refuse before any CLI/tmux/agent starts when the hive rejects this
+# model/effort (#9). Fail-open when the check endpoint is unreachable; the
+# connect-time admission check remains the real gate.
+if ! hive_model_preflight "$HIVE_HUB" "$AGENT_BACKEND" "${AGENT_MODEL:-}" "${AGENT_REASONING_EFFORT:-}"; then
+  exit 1
 fi
 
 # Check CLI readiness
