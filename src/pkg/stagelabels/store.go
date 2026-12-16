@@ -650,6 +650,19 @@ type Record struct {
 	PersonNoticeResetAt time.Time `json:"person_notice_reset_at,omitzero"`
 	PersonTakeoverAt    time.Time `json:"person_takeover_at,omitzero"`
 	PersonCheckedAt     time.Time `json:"person_checked_at,omitzero"`
+	// FixRequeueHead / FixRequeueCount / FixRequeueAt hold the stage-072
+	// requeue budget (hivecommons/hive#21890): the contributor PR head it
+	// counts for, how many requeues that head has had and when the last
+	// requeue (or fix completion) happened. The budget is persisted with the
+	// record so a hub restart — which empties the in-memory fix queue but
+	// keeps this record — continues the count for an unchanged head instead
+	// of granting a fresh one and re-dispatching a PR the relay never fixes
+	// (hivecommons/hive#24092). A new head resets all three; leaving 072,
+	// merging or closing the PR clears them. All omitempty / omitzero, so a
+	// hive that never requeues persists exactly the bytes it did before.
+	FixRequeueHead  string    `json:"fix_requeue_head,omitempty"`
+	FixRequeueCount int       `json:"fix_requeue_count,omitempty"`
+	FixRequeueAt    time.Time `json:"fix_requeue_at,omitzero"`
 }
 
 // Activity is what the reconciler observed this cycle that a person (or

@@ -1,0 +1,1 @@
+- Persist the stage-072 requeue budget on the stage record so a hub restart no longer grants a contributor PR three fresh re-dispatches of an unchanged head (hivecommons/hive#24092)

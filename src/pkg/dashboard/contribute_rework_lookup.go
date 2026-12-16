@@ -231,7 +231,7 @@ func (h *ContributeWSHub) forgetClosedQueuedFixes(repo string, number int) {
 		}
 	}
 	for _, k := range keys {
-		h.forgetFixRecoveryLocked(k)
+		h.forgetFixRecovery(k)
 	}
 	h.fixQueueMu.Unlock()
 	if sched == nil {
