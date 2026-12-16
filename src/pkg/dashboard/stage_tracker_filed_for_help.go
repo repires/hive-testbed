@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"strings"
+	"time"
 
 	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/pkg/claims"
@@ -36,6 +37,14 @@ func stageTrackerFiledForHelpStuckReason(it StageTrackerItem) string {
 func stageTrackerApplyFiledForHelpStuck(it *StageTrackerItem, issue github.Issue, cfg *config.Config, status *StatusPayload, qualifyRepo func(string) string) {
 	if it == nil {
 		return
+	}
+	// Record when the release wait hands the issue back, even when the
+	// row is not stuck (a wait is configured), so the actor text can name
+	// the moment instead of "will not be handed it back".
+	if strings.TrimSpace(it.FiledForHelp) != "" && cfg != nil {
+		if off, after := cfg.Project.EffectiveFiledForHelpRelease(); !off && after > 0 && !issue.CreatedAt.IsZero() {
+			it.filedForHelpReleaseAt = issue.CreatedAt.Add(after)
+		}
 	}
 	reason := stageTrackerFiledForHelpStuck(*it, issue, cfg, status, qualifyRepo)
 	if reason == "" {
@@ -156,6 +165,106 @@ func stageTrackerHasOtherAgentClaimer(cfg *config.Config, status *StatusPayload,
 			continue
 		}
 		if strings.EqualFold(claims.ReplicaBase(name), filerBase) {
+			continue
+		}
+		if modeStr := nonEmpty(a.Mode, a.DefaultMode); modeStr != "" {
+			if parsed, ok := crux.ParseAgentMode(modeStr); ok && !parsed.CanPush() {
+				continue
+			}
+		}
+		base := nonEmpty(strings.TrimSpace(a.ReplicaBase), claims.ReplicaBase(name))
+		role := nonEmpty(strings.TrimSpace(a.Role), base)
+		if agentClaimsIssueInLane(base, role, issueLane) {
+			return true
+		}
+	}
+	return false
+}
+
+// stageTrackerFiledForHelpReleaseTarget reports whether a maintainer may
+// release this filed-for-help issue to its filer from the row (issue
+// #16): the stuck guards minus the release-wait bail (the button
+// expedites the wait), plus a filer lane that could claim the issue once
+// the marker drops. The wait already elapsed is fine — the button is the
+// explicit release a maintainer asks for.
+func stageTrackerFiledForHelpReleaseTarget(it StageTrackerItem, issue github.Issue, cfg *config.Config, status *StatusPayload, qualifyRepo func(string) string) (string, bool) {
+	filer := strings.TrimSpace(it.FiledForHelp)
+	if filer == "" || it.Kind != "issue" || it.Stage != stagelabels.Actionable.Number() {
+		return "", false
+	}
+	if it.Mirrored || it.OpenChildren > 0 || it.LinkedPR > 0 || len(it.LinkedPRs) > 0 || stageTrackerOnHold(it) || it.Advisory != nil || it.Decided != nil {
+		return "", false
+	}
+	fullRepo := it.Repo
+	if qualifyRepo != nil {
+		fullRepo = qualifyRepo(it.Repo)
+	}
+	if stageTrackerHasContributorClaimer(cfg, status, fullRepo) {
+		return "", false
+	}
+	if stageTrackerHasOtherAgentClaimer(cfg, status, fullRepo, stageTrackerEffectiveIssueLane(issue), filer) {
+		return "", false
+	}
+	if !stageTrackerFilerCanClaim(cfg, status, fullRepo, stageTrackerEffectiveIssueLane(issue), filer) {
+		return "", false
+	}
+	return filer, true
+}
+
+// stageTrackerFilerCanClaim mirrors stageTrackerHasOtherAgentClaimer with
+// the replica match inverted: true when some enabled, scheduled,
+// push-capable replica of the filer itself serves the repo and claims
+// issues in the issue's lane.
+func stageTrackerFilerCanClaim(cfg *config.Config, status *StatusPayload, fullRepo, issueLane, filedBy string) bool {
+	filerBase := claims.ReplicaBase(filedBy)
+	if cfg != nil && len(cfg.Agents) > 0 {
+		statusModes := map[string]string{}
+		if status != nil {
+			for _, a := range status.Agents {
+				if mode := nonEmpty(a.Mode, a.DefaultMode); mode != "" {
+					statusModes[strings.ToLower(strings.TrimSpace(a.Name))] = mode
+				}
+			}
+		}
+		for name, ac := range cfg.Agents {
+			if !ac.Enabled || ac.OnDemand || !agentScheduledInAnyMode(cfg, name) {
+				continue
+			}
+			if !strings.EqualFold(claims.ReplicaBase(name), filerBase) {
+				continue
+			}
+			if fullRepo != "" && !cfg.AgentServesRepo(name, fullRepo) {
+				continue
+			}
+			if ac.Mode != "" || cfg.ACMMLevelOrZero() > 0 {
+				if !cfg.AgentInteractionMode(name).CanPush() {
+					continue
+				}
+			} else if modeStr := statusModes[strings.ToLower(strings.TrimSpace(name))]; modeStr != "" {
+				if parsed, ok := crux.ParseAgentMode(modeStr); ok && !parsed.CanPush() {
+					continue
+				}
+			}
+			base := cfg.BaseAgentName(name)
+			role := strings.TrimSpace(ac.Role)
+			if role == "" {
+				role = base
+			}
+			if agentClaimsIssueInLane(base, role, issueLane) {
+				return true
+			}
+		}
+		return false
+	}
+	if status == nil {
+		return false
+	}
+	for _, a := range status.Agents {
+		name := strings.TrimSpace(a.Name)
+		if name == "" || a.OnDemand || a.OffByCadence || a.NoCadence {
+			continue
+		}
+		if !strings.EqualFold(claims.ReplicaBase(name), filerBase) {
 			continue
 		}
 		if modeStr := nonEmpty(a.Mode, a.DefaultMode); modeStr != "" {

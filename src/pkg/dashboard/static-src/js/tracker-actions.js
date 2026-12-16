@@ -38,6 +38,7 @@
       'decide:close-issue': 'Close issue',
       'wf-dispatch': 'Send to agent',
       'decide:adopt': 'Adopt (hive takes over)',
+      'decide:release-filed-for-help': 'Let filer work on this',
       'decide:queue-merge': 'Approve and let hive merge', 'decide:merge-now': 'Merge now as maintainer',
       'decide:adopt-now': 'Adopt now — hive takes it over', 'decide:reroute': 'Reroute to another clanker',
       hold: 'Hold', release: 'Release hold', retry: 'Re-evaluate now', 'accept-triage': 'Accept triage', 'needs-human': 'Mark needs-human',
@@ -712,7 +713,7 @@
     }
     // The hover text of an inline pill when the server sent no
     // `consequence`: what happens when it is pressed, in one clause.
-    const STAGE_TRACKER_ACTION_CONSEQUENCES = { 'decide:delegate': 'The hive decides for you under its policy and rails; recorded as your decision with an audit marker.', 'decide:adopt': 'The hive takes the PR over: a hive copy on its own branch; the original is closed as superseded.', 'accept-triage': 'Marks the issue accepted; the hive takes it on its next pass.' };
+    const STAGE_TRACKER_ACTION_CONSEQUENCES = { 'decide:delegate': 'The hive decides for you under its policy and rails; recorded as your decision with an audit marker.', 'decide:adopt': 'The hive takes the PR over: a hive copy on its own branch; the original is closed as superseded.', 'decide:release-filed-for-help': 'Removes the filed-for-help marker and posts a note attributed to you; the filer can claim the issue now.', 'accept-triage': 'Marks the issue accepted; the hive takes it on its next pass.' };
     // A row's inline pills are buttons and must read as buttons beside the
     // record pills they share a slot with ("adopted from #N", the base
     // branch): a filled chip — ham-act-primary (the lead), ham-act-secondary

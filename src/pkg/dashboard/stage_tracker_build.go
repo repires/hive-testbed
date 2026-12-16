@@ -334,6 +334,15 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	supersedes := stageTrackerSupersedesIndex(store, status.GitHubBaseURL)
 	lineage := stageTrackerLineageIndex(store, status.GitHubBaseURL)
 	issueFilter := s.issueFilterConfig()
+	// filedIssues keeps the filed-for-help issues addIssue built, keyed by
+	// qualified ref, so a PR parked on one (addPR) can offer the same
+	// release-the-filer action on its row (#16). Issues are added before
+	// PRs per repo, so same-repo refs resolve; later-repo refs miss.
+	type filedIssueRef struct {
+		item  StageTrackerItem
+		issue github.Issue
+	}
+	filedIssues := map[string]filedIssueRef{}
 	addIssue := func(repoName string, decisions map[string]Ownership, issue github.Issue, bucket, bucketReason string, progress *github.IssueChildren, advisoryHint *github.IssueAdvisory) {
 		// A closed issue has no stage; a stage label it closed wearing is
 		// the closed-issue sweep's to remove, not a row to render
@@ -458,6 +467,13 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		if advisory == nil {
 			stageTrackerApplyFiledForHelpStuck(&it, issue, cfg, status, qualifyRepo)
 		}
+		if advisory == nil && it.FiledForHelp != "" {
+			key := qualifyRepo(repoName) + "#" + strconv.Itoa(issue.Number)
+			filedIssues[key] = filedIssueRef{item: it, issue: issue}
+			if filer, ok := stageTrackerFiledForHelpReleaseTarget(it, issue, cfg, status, qualifyRepo); ok {
+				it.FiledForHelpRelease = &StageTrackerFiledForHelpRelease{Filer: filer, Target: key}
+			}
+		}
 		it.DecisionNeeded = stageTrackerDecisionNeededWith(it, nil, sentinelLabel, now, itemContext)
 		it.StageActor = stageTrackerStageActor(it, workers, now)
 		applyStageTrackerAdvisory(&it, advisory)
@@ -581,6 +597,15 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		}
 		if n, ok := stageTrackerFixerExhaustedAttempts(it.Reason); ok && it.Stage == trackerNumberNeedsDecision {
 			it.Caption, it.Actor = stageTrackerFixerExhaustedCaption(n, stageTrackerFixerExhaustedSummary(agg)), "maintainer"
+		}
+		if strings.HasPrefix(it.Reason, stagelabels.LaneReasonFiledForHelpPrefix) {
+			if target, _, ok := strings.Cut(strings.TrimPrefix(it.Reason, stagelabels.LaneReasonFiledForHelpPrefix), ":"); ok {
+				if ref, found := filedIssues[target]; found {
+					if filer, ok := stageTrackerFiledForHelpReleaseTarget(ref.item, ref.issue, cfg, status, qualifyRepo); ok {
+						it.FiledForHelpRelease = &StageTrackerFiledForHelpRelease{Filer: filer, Target: target}
+					}
+				}
+			}
 		}
 		it.DecisionNeeded = stageTrackerDecisionNeededWith(it, agg, sentinelLabel, now, bctx)
 		it.StageActor = stageTrackerStageActor(it, workers, now)

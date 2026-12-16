@@ -73,8 +73,12 @@ const (
 	// its own; the per-PR results ride delegatedDecisionJob.Items.
 	rowActionDecidedEach = "decided-each"
 	rowActionNoEffect    = "no-effect"
-	rowActionTargetIssue = "issue"
-	rowActionTargetPR    = "pr"
+	// rowActionFiledForHelpReleased is a filed-for-help issue released to
+	// its filer from a tracker row (#16); the acted-on item is the issue,
+	// which on a PR row differs from the clicked row.
+	rowActionFiledForHelpReleased = "filed-for-help-released"
+	rowActionTargetIssue          = "issue"
+	rowActionTargetPR             = "pr"
 )
 
 func rowActionTarget(repo, kind string, number int) RowActionTarget {

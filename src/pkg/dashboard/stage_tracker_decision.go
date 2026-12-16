@@ -212,6 +212,10 @@ func stageTrackerDecisionNeededWith(it StageTrackerItem, verdict *review.Aggrega
 		return decisionForMergeTrain(it, held)
 	case it.Kind == "pr" && it.MergeGate != nil && mergeGateClaimConflictOf(it.MergeGate.State) > 0:
 		return decisionForClaimConflict(it, held)
+	case it.FiledForHelpRelease != nil:
+		// A maintainer may release a filed-for-help issue to its filer
+		// from the row (#16); outranks the blocker/PR wording below.
+		return decisionForFiledForHelpRelease(it, held)
 	case it.Kind == "issue" && it.Blocker != nil && !it.Mirrored && (slices.Contains(it.Modifiers, modNeedsHuman) || it.Stage == stagelabels.IssueNeedsDecision.Number() || slices.Contains(it.Modifiers, modNeedsDecision)):
 		// A structured blocker outranks the generic park wording: the
 		// person is not being asked to decide, the hive is saying what it
@@ -296,6 +300,9 @@ func stageTrackerWithoutHold(it StageTrackerItem) StageTrackerItem {
 const (
 	decisionActionCloseIssue = "decide:close-issue"
 	decisionAskedByScanner   = "the scanner's verification"
+	// decisionActionReleaseFiledForHelp is the row action that releases a
+	// filed-for-help issue to its filer (issue #16).
+	decisionActionReleaseFiledForHelp = "decide:release-filed-for-help"
 )
 
 // stageTrackerHasLabel reports whether labels carries want (case-insensitive).
@@ -326,5 +333,26 @@ func decisionForVerifyClose(it StageTrackerItem, held bool) *StageTrackerDecisio
 		decisionOption(decisionActionDirection, "Send back", true, ""),
 		decisionHoldOption(held),
 	}
+	return d
+}
+
+// decisionForFiledForHelpRelease is the one-click release of a
+// filed-for-help issue to its filer (#16): the marker drops and the note
+// is attributed to the maintainer who clicked. The detail names the
+// automatic-release setting so the button reads as an expedite, not the
+// only path.
+func decisionForFiledForHelpRelease(it StageTrackerItem, held bool) *StageTrackerDecision {
+	rel := it.FiledForHelpRelease
+	d := &StageTrackerDecision{Since: it.StageSince}
+	d.Question = "Let " + rel.Filer + " work on this?"
+	d.Blocker = rel.Filer + " filed it without --claim, so the hive refused it to its filer and nobody else here claims it. Releasing drops the marker and posts a note attributed to you."
+	if held {
+		d.Blocker += " " + decisionHeldBlocker(it.Hold)
+	}
+	d.Detail = "Automatic release: project.filed_for_help_release_after (Release filed-for-help issues after, in the governor labels settings) hands this back to its filer when the wait elapses; this button releases it now."
+	opt := decisionOption(decisionActionReleaseFiledForHelp, "Let "+rel.Filer+" work on this", true, "")
+	opt.Lead = true
+	opt.Consequence = "Removes the filed-for-help marker from " + rel.Target + " and posts a note attributed to you; " + rel.Filer + " can claim it now"
+	d.Options = []StageTrackerDecisionOption{opt, decisionHoldOption(held)}
 	return d
 }
