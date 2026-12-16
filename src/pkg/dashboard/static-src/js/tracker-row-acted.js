@@ -1,6 +1,10 @@
     const STAGE_TRACKER_ACTED_STATES = ['waiting', 'addressed', 'stuck', 'pending', 'failed', 'executing', 'blocked'];
     const STAGE_TRACKER_ACTED_FILTERS = ['any', 'awaiting', 'acted', 'stuck'];
     const STAGE_TRACKER_ACTED_STUCK_DEFAULT_S = 30 * 60;
+    // How long a row keeps the one-line result of an action after it
+    // (upstream item 24141, P1-3): the toast carries the detail and goes
+    // away, this line is the reminder that the action landed.
+    const STAGE_TRACKER_ACTED_STATUS_MAX_S = 5 * 60;
     // Every state wears the same history mark (the clock-and-arrow the
     // column header uses): the badge is an audit affordance, never a "done"
     // tick. Colour and border carry the state; the aria-label says it in words.
@@ -33,6 +37,18 @@
         const windowMs = (Number(action.stuck_after_seconds) || STAGE_TRACKER_ACTED_STUCK_DEFAULT_S) * 1000;
         if (at && (Number(nowMs) || Date.now()) - at >= windowMs) state = 'stuck';
       }
+      return state;
+    }
+    // Pure: a row's acted state — the record's own, or the verdict of the
+    // decision this client is still waiting on when the row carries one.
+    // The badge and the row's result line both read it, so they never
+    // disagree about what the action did.
+    function stageTrackerActedRowState(item, nowMs) {
+      const src = stageTrackerActedSource(item);
+      if (!src) return '';
+      let state = stageTrackerActedState(src.action, nowMs);
+      const dec = src.item.decided || item.decided;
+      if (dec) state = dec.effect === 'timed-out' ? 'stuck' : (dec.effect === 'landed' ? 'addressed' : 'waiting');
       return state;
     }
     // Pure: minutes/hours/days in words for the badge tooltip.
@@ -157,15 +173,73 @@
       // "Hive deciding…" caption is the one cue (#15126); a server-side
       // pending action still wears the dotted history badge (#15200).
       if (typeof stageTrackerRowDeciding === 'function' && (stageTrackerRowDeciding(stageTrackerItemKey(src.item)) || stageTrackerRowDeciding(stageTrackerItemKey(item)))) return '';
-      let state = stageTrackerActedState(src.action, nowMs);
+      let state = stageTrackerActedRowState(item, nowMs);
       const dec = src.item.decided || item.decided;
-      if (dec) state = dec.effect === 'timed-out' ? 'stuck' : (dec.effect === 'landed' ? 'addressed' : 'waiting');
       const id = 'ham-acted-tip-' + String((src.item.repo || '') + '-' + (Number(src.item.number) || 0)).replace(/[^A-Za-z0-9_-]/g, '-');
       const tip = stageTrackerActedTip(item, nowMs);
       const short = dec ? (dec.word || stageTrackerActedLabel(src.action.action)) + ' — ' + (dec.verdict || '') : stageTrackerActedLabel(src.action.action);
       const n = Math.max(1, Number(src.count) || 1);
       const label = 'History: ' + n + ' action' + (n === 1 ? '' : 's') + ' — ' + short + ' — ' + state;
       return `<span class="ham-badge ham-acted ham-acted-${esc(state)}${dec ? ' ham-acted-decided' : ''} config-info" tabindex="0" role="img" data-action="gh3" data-stop="1" data-ham-acted="${esc(state)}" data-ham-acted-count="${n}" aria-label="${esc(label)}" aria-describedby="${id}">${STAGE_TRACKER_ACTED_GLYPH[state] || STAGE_TRACKER_HISTORY_ICON}<span class="ham-acted-n" aria-hidden="true">${n}</span><span id="${id}" class="config-tooltip ham-acted-tip" role="tooltip">${esc(tip).replace(/\n/g, '<br>')}</span></span>`;
+    }
+    // What the operator's action accomplished — the leading word of the
+    // row's one-line result ("✓ Released to scanner · waiting for pickup").
+    // An action the ledger does not name falls back to its row label.
+    const STAGE_TRACKER_ACTED_STATUS_WORD = {
+      release: 'Released to scanner', hold: 'Held', 'merge-now': 'Merged', 'queue-merge': 'Queued for merge',
+      approve: 'Approved', 'let-hive-decide': 'Decision recorded', 'give-direction': 'Direction recorded',
+      adopt: 'Adopted', 'adopt-now': 'Adopted', reroute: 'Rerouted', 'close-issue': 'Closed',
+      'close-superseded': 'Closed as superseded', 'close-read': 'Closed', wontfix: "Closed as won't-fix",
+      'accept-triage': 'Triage accepted', 'confirm-sentinel': 'Sentinel confirmed safe', 'mark-needs-human': 'Marked needs-human',
+    };
+    // The glyph that leads the line, by state: ✓ for an action that landed,
+    // ⚠ for one still held, ✗ for a failure (both win over this map, above).
+    // The badge's clock mark stays the audit affordance beside it.
+    const STAGE_TRACKER_ACTED_STATUS_GLYPH = { waiting: '✓', addressed: '✓', pending: '✓', executing: '✓', stuck: '⚠', blocked: '⚠', failed: '✗' };
+    // Pure: the row's one-line result of an action — null when the row has
+    // no recent one, so a row that never saw an action keeps its silence.
+    // "✓ <what you did> · <what is happening now>"; when the action did not
+    // clear the block the tail names what is still in the way. Everything
+    // else (who, when, the hive's next move) stays in the badge's tooltip.
+    function stageTrackerActedStatus(item, nowMs) {
+      const src = stageTrackerActedSource(item);
+      if (!src) return null;
+      // While this client still waits on its own decision the pill's
+      // "Hive deciding…" caption is the one cue (#15126).
+      if (typeof stageTrackerRowDeciding === 'function' && (stageTrackerRowDeciding(stageTrackerItemKey(src.item)) || stageTrackerRowDeciding(stageTrackerItemKey(item)))) return null;
+      const a = src.action;
+      const now = Number(nowMs) || Date.now();
+      const at = Date.parse(a.at || '');
+      if (!at) return null;
+      const state = stageTrackerActedRowState(item, nowMs);
+      const unchanged = a.outcome === 'no-op' || a.outcome === 'no-effect' || a.action === 'refused';
+      // A result that still stands in the way does not go quiet when the
+      // window passes: the row is back to "Needs human" and this line is
+      // the only cue left naming what the action did not clear.
+      const holding = unchanged || state === 'stuck' || state === 'blocked' || state === 'failed';
+      if (now - at > STAGE_TRACKER_ACTED_STATUS_MAX_S * 1000 && !holding) return null;
+      const head = state === 'failed' ? stageTrackerActedLabel(a.action) + ' failed'
+        : unchanged ? 'Nothing changed'
+        : STAGE_TRACKER_ACTED_STATUS_WORD[a.action] || stageTrackerActedLabel(a.action);
+      const stage = stageTrackerActedStageName(src.item.stage);
+      // What stands in the way now: the capability gap the hive named, else
+      // its progress words, else the row's own caption. Never a bare slug.
+      const inTheWay = stageTrackerActedPlain(a.blocker || a.progress || src.item.caption || src.item.reason);
+      let tail;
+      if (state === 'failed') tail = stageTrackerActedPlain(a.detail || a.progress || 'try again, or act on GitHub');
+      else if (unchanged) tail = stageTrackerActedPlain(a.detail || a.progress || inTheWay);
+      else if (state === 'stuck' || state === 'blocked') tail = 'still at ' + stage + (inTheWay ? ' — ' + inTheWay : '');
+      else if (state === 'executing') tail = stageTrackerActedPlain(a.progress || 'the hive is carrying it out');
+      else if (state === 'pending') tail = 'the hive is deciding…';
+      else if (state === 'addressed') tail = 'now at ' + stage;
+      else tail = 'waiting for pickup';
+      const glyph = state === 'failed' ? '✗' : (unchanged ? '⚠' : (STAGE_TRACKER_ACTED_STATUS_GLYPH[state] || '✓'));
+      return { state, text: glyph + ' ' + head + (tail ? ' · ' + tail : '') };
+    }
+    // Pure: the row's result line as HTML ('' when the row has none).
+    function stageTrackerActedStatusHtml(item, nowMs) {
+      const s = stageTrackerActedStatus(item, nowMs);
+      return s ? `<p class="ham-acted-status ham-acted-status-${esc(s.state)}">${esc(s.text)}</p>` : '';
     }
     // Pure: the Decisions filter. awaiting = parked on a person with no
     // action recorded yet (or the last one failed / was overtaken without
