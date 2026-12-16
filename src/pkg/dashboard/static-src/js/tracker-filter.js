@@ -171,6 +171,7 @@
       f.attentionFirst = f.attentionFirst !== false;
       if (!(f.age in STAGE_TRACKER_AGE_MS) && f.age !== 'stale') f.age = 'any';
       if (['human', 'clanker', 'hive'].indexOf(f.author) < 0) f.author = 'any';
+      f.filedBy = typeof f.filedBy === 'string' ? f.filedBy.trim() : '';
       f.attention = !!f.attention;
       if (STAGE_TRACKER_ACTED_FILTERS.indexOf(f.acted) < 0) f.acted = 'any';
       if (STAGE_TRACKER_SORTS.indexOf(f.sort) < 0) f.sort = 'furthest';
@@ -185,7 +186,7 @@
 
     // True when any narrowing filter (not sort / paging) is set.
     function stageTrackerFilterActive(f) {
-      return f.kind !== 'all' || !!f.repo || !!f.q || f.labels.length > 0 || f.needsHuman || f.onHold || f.waitingOnYou || f.age !== 'any' || f.author !== 'any' || f.attention || f.acted !== 'any';
+      return f.kind !== 'all' || !!f.repo || !!f.q || f.labels.length > 0 || f.needsHuman || f.onHold || f.waitingOnYou || f.age !== 'any' || f.author !== 'any' || !!f.filedBy || f.attention || f.acted !== 'any';
     }
 
     // How many narrowing filters the phone Filters sheet holds are set:
@@ -193,7 +194,19 @@
     // attention / waiting-on-you chips, which sit on the compact bar.
     function stageTrackerSheetFilterCount(f) {
       f = stageTrackerNormalizeFilter(f);
-      return (f.repo ? 1 : 0) + (f.q ? 1 : 0) + (f.age !== 'any' ? 1 : 0) + (f.author !== 'any' ? 1 : 0) + (f.acted !== 'any' ? 1 : 0) + f.labels.length + (f.needsHuman ? 1 : 0) + (f.onHold ? 1 : 0);
+      return (f.repo ? 1 : 0) + (f.q ? 1 : 0) + (f.age !== 'any' ? 1 : 0) + (f.author !== 'any' ? 1 : 0) + (f.filedBy ? 1 : 0) + (f.acted !== 'any' ? 1 : 0) + f.labels.length + (f.needsHuman ? 1 : 0) + (f.onHold ? 1 : 0);
+    }
+
+    // The filer a Filed-by value names: '@me' is the signed-in viewer
+    // (window._hiveUser once auth resolves; ctx.viewerLogin carries it in),
+    // anything else is a login. Case-insensitive either way: payload
+    // authors keep the filer's own casing ("Danathar").
+    function stageTrackerFiledByMatches(item, slug, ctx) {
+      if (!slug) return true;
+      let target = String(slug).trim();
+      if (target.toLowerCase() === '@me') target = String((ctx && ctx.viewerLogin) || (typeof window !== 'undefined' ? window._hiveUser : '') || '').trim();
+      if (!target) return false;
+      return String(item.author || '').trim().toLowerCase() === target.toLowerCase();
     }
 
     // Does one item pass the narrowing filters? ctx.nowMs anchors the age
@@ -204,13 +217,22 @@
       if (f.waitingOnYou && !item.waiting_on_you) return false;
       if (f.repo && item.repo !== f.repo) return false;
       if (f.q) {
-        const q = f.q.trim().toLowerCase();
-        const num = q.replace(/^#/, '');
-        const byNumber = /^\d+$/.test(num) && String(item.number) === num;
-        const byTitle = String(item.title || '').toLowerCase().indexOf(q) >= 0;
-        const byLinked = (Array.isArray(item.linked_prs) ? item.linked_prs : []).some(lp => (/^\d+$/.test(num) && String(lp.number) === num) || String(lp.title || '').toLowerCase().indexOf(q) >= 0);
-        const byIssue = (Array.isArray(item.linked_issues) ? item.linked_issues : []).some(li => (/^\d+$/.test(num) && String(li.number) === num) || String(li.title || '').toLowerCase().indexOf(q) >= 0);
-        if (!byNumber && !byTitle && !byLinked && !byIssue) return false;
+        let q = f.q.trim().toLowerCase();
+        // author:<login> in the search box is the Filed-by shortcut
+        // (author:@me = the signed-in viewer); the rest stays free text.
+        const am = q.match(/(?:^|\s)author:([^\s]+)/);
+        if (am) {
+          if (!stageTrackerFiledByMatches(item, am[1], ctx)) return false;
+          q = (q.slice(0, am.index) + ' ' + q.slice(am.index + am[0].length)).trim().replace(/\s+/g, ' ');
+        }
+        if (q) {
+          const num = q.replace(/^#/, '');
+          const byNumber = /^\d+$/.test(num) && String(item.number) === num;
+          const byTitle = String(item.title || '').toLowerCase().indexOf(q) >= 0;
+          const byLinked = (Array.isArray(item.linked_prs) ? item.linked_prs : []).some(lp => (/^\d+$/.test(num) && String(lp.number) === num) || String(lp.title || '').toLowerCase().indexOf(q) >= 0);
+          const byIssue = (Array.isArray(item.linked_issues) ? item.linked_issues : []).some(li => (/^\d+$/.test(num) && String(li.number) === num) || String(li.title || '').toLowerCase().indexOf(q) >= 0);
+          if (!byNumber && !byTitle && !byLinked && !byIssue) return false;
+        }
       }
       if (f.labels.length) {
         const have = new Set((Array.isArray(item.labels) ? item.labels : []).map(l => String(l).toLowerCase()));
@@ -221,6 +243,7 @@
       if (f.needsHuman && !stageTrackerItemNeedsHuman(item)) return false;
       if (f.onHold && !stageTrackerItemOnHold(item)) return false;
       if (f.author !== 'any' && (item.author_kind || '') !== f.author) return false;
+      if (f.filedBy && !stageTrackerFiledByMatches(item, f.filedBy, ctx)) return false;
       if (f.attention && !stageTrackerNeedsAttention(item)) return false;
       if (f.acted !== 'any' && !stageTrackerActedMatches(item, f.acted, Number(ctx.nowMs) || Date.now())) return false;
       if (f.age !== 'any') {

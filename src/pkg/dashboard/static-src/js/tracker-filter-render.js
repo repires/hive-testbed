@@ -114,6 +114,20 @@
         const want = '<option value="">All repos</option>' + repos.map(r => `<option value="${esc(r)}"${r === f.repo ? ' selected' : ''}>${esc(r)}</option>`).join('');
         if (sel.innerHTML !== want) sel.innerHTML = want;
       }
+      // Filed by: the filers present in the current rows, Me first when the
+      // viewer is signed in (window._hiveUser; auth resolution re-renders).
+      const fsel = document.getElementById('activity-monitor-filed-by');
+      if (fsel) {
+        const viewer = (typeof window !== 'undefined' && window._hiveUser) || '';
+        const seenLower = {};
+        const authors = [];
+        d.items.forEach(it => { const a = String(it.author || '').trim(); if (a && !seenLower[a.toLowerCase()]) { seenLower[a.toLowerCase()] = 1; authors.push(a); } });
+        authors.sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
+        let want = '<option value="">Anyone</option>';
+        if (viewer) want += `<option value="@me"${f.filedBy === '@me' ? ' selected' : ''}>Me</option>`;
+        want += authors.map(a => `<option value="${esc(a)}"${f.filedBy && f.filedBy.toLowerCase() === a.toLowerCase() ? ' selected' : ''}>${esc(a)}</option>`).join('');
+        if (fsel.innerHTML !== want) fsel.innerHTML = want;
+      }
       const sortCols = document.getElementById('activity-monitor-sort-columns');
       if (sortCols && typeof stageTrackerSortColumnOptions === 'function') {
         const want = stageTrackerSortColumnOptions(stages, d.workflows).map(o => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join('');
@@ -128,6 +142,7 @@
       ctx.noteTuck = stageTrackerNoteTuckSetting();
       ctx.sharedPRs = stageTrackerSharedPRs(d.items);
       ctx.items = d.items;
+      ctx.viewerLogin = (typeof window !== 'undefined' && window._hiveUser) || '';
       // Repo chips ride the setting against how many repos the payload spans.
       if (stageTrackerRepoChipOn(stageTrackerRepoChipSetting(), repos.length)) ctx.repoChips = { primary: stageTrackerPrimaryRepo(), active: f.repo };
       const visible = stageTrackerVisible(d.items, f, ctx);

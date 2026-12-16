@@ -1,0 +1,1 @@
+- Activity monitor gains a "Filed by" filter (with "Me" for the signed-in viewer) and an `author:<login>` search shortcut (`author:@me` = you).
