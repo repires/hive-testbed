@@ -353,6 +353,22 @@ func aggregateEffectiveConfigurations(prs []ghpkg.PullRequest, runs []TaskRunRec
 			out.Insufficient = append(out.Insufficient, row)
 		}
 	}
+	{
+		var entries []probableDupEntry
+		for _, row := range out.Ranked {
+			entries = append(entries, probableDupEntry{row.Model, row.MergedPRs})
+		}
+		for _, row := range out.Insufficient {
+			entries = append(entries, probableDupEntry{row.Model, row.MergedPRs})
+		}
+		dups := probableDuplicateMap(entries)
+		for i := range out.Ranked {
+			out.Ranked[i].ProbableDuplicateOf = dups[out.Ranked[i].Model]
+		}
+		for i := range out.Insufficient {
+			out.Insufficient[i].ProbableDuplicateOf = dups[out.Insufficient[i].Model]
+		}
+	}
 	sortEffectiveConfigRows(out.Ranked, true)
 	sortEffectiveConfigRows(out.Insufficient, false)
 	for i := range out.Ranked {
@@ -438,7 +454,12 @@ func applyGovernorPRModelConfigurations(resp *governorPRModelsResponse, prs []gh
 			sl = &slice{rc: rc, st: &governorPRModelSliceState{}, spellings: map[string]bool{}}
 			m[rc.ID] = sl
 		}
-		addModelSpelling(sl.spellings, raw.ExecutorModel)
+		// The bucket is keyed by the planner (HiveModel); a prewalk PR's
+		// executor spelling belongs to the executor's own bucket, never
+		// the planner row's spellings (#4).
+		if modelfamily.Canonical(raw.ExecutorModel) == model {
+			addModelSpelling(sl.spellings, raw.ExecutorModel)
+		}
 		sl.st.add(governorPRModelOutcome(pr), pr.Rework)
 	}
 	runStats := aggregateEffectiveRunStatsByConfig(runs, effectiveModelsFilterAll)

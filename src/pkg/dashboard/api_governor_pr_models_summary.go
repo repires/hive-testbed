@@ -129,6 +129,8 @@ type governorPRModelSummaryRow struct {
 	Heading        string   `json:"heading"`
 	CLI            string   `json:"cli,omitempty"`
 	ModelSpellings []string `json:"model_spellings,omitempty"`
+	// ProbableDuplicateOf mirrors contributeEffectiveModelRow's (#4).
+	ProbableDuplicateOf string `json:"probable_duplicate_of,omitempty"`
 	Effort         string   `json:"effort"`
 	EffortLabel    string   `json:"effort_label"`
 	InferredRuns   int      `json:"inferred_runs,omitempty"`
@@ -469,6 +471,16 @@ func buildGovernorPRModelsSummaryFacts(resp governorPRModelsResponse, facts *prM
 		p := &rows[i]
 		if keys[p.row.Model+"\x00"+p.row.Setup+"\x00"+p.row.Heading] > 1 && p.row.ConfigID != "" {
 			p.row.Heading += " · " + p.row.ConfigID
+		}
+	}
+	{
+		var entries []probableDupEntry
+		for _, p := range rows {
+			entries = append(entries, probableDupEntry{p.row.Model, p.row.MergedPRs})
+		}
+		dups := probableDuplicateMap(entries)
+		for i := range rows {
+			rows[i].row.ProbableDuplicateOf = dups[rows[i].row.Model]
 		}
 	}
 	for _, p := range rows {

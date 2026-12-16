@@ -32,8 +32,10 @@ func backendReportsRoles(backend string) bool {
 }
 
 // foldModelSpelling folds the spelling differences that split one model into
-// look-alike configurations: letter case, and a dash between two all-digit
-// version segments ("claude-sonnet-5-5" → "claude-sonnet-5.5"). It
+// look-alike configurations: letter case, a dash between two all-digit
+// version segments ("claude-sonnet-5-5" → "claude-sonnet-5.5"), a trailing
+// dot ("gpt-6.2-sol." → "gpt-6.2-sol") and a gguf quantization suffix
+// ("ornith-1.5-35b-a3b-gguf-q6_k" → "ornith-1.5-35b-a3b", #4). It
 // deliberately keeps a provider-routing prefix and a ":tag" suffix, because
 // those are part of the configuration identity (runConfigID's contract).
 func foldModelSpelling(model string) string {
@@ -48,13 +50,17 @@ func foldModelSpelling(model string) string {
 	parts := strings.Split(base, "-")
 	out := make([]string, 0, len(parts))
 	for _, p := range parts {
+		p = strings.TrimRight(p, ".")
+		if p == "" {
+			continue
+		}
 		if n := len(out); n > 0 && allASCIIDigits(p) && allASCIIDigits(lastDotSegment(out[n-1])) {
 			out[n-1] += "." + p
 			continue
 		}
 		out = append(out, p)
 	}
-	return strings.Join(out, "-") + tag
+	return modelfamily.StripQuantSuffix(strings.Join(out, "-")) + tag
 }
 
 func allASCIIDigits(s string) bool {
@@ -214,6 +220,49 @@ func addModelSpelling(set map[string]bool, model string) {
 	if m := strings.TrimSpace(model); m != "" {
 		set[m] = true
 	}
+}
+
+type probableDupEntry struct {
+	model  string
+	merged int
+}
+
+// probableDuplicateMap links a model id to the probable duplicate holding
+// strictly more merged PRs (#4): spellings no safe fold merges (a missing
+// "-a3b", a corrupt "-g6-k" tail) keep their own row but point at the
+// likelier main spelling, so the split stays visible instead of silently
+// under-ranking a fragment. The winner is the candidate with the most
+// merged PRs, ties broken by the lexicographically smallest id; entries
+// for one model are summed first. The top spelling is never annotated.
+func probableDuplicateMap(entries []probableDupEntry) map[string]string {
+	merged := map[string]int{}
+	for _, e := range entries {
+		merged[e.model] += e.merged
+	}
+	models := make([]string, 0, len(merged))
+	for m := range merged {
+		models = append(models, m)
+	}
+	sort.Strings(models)
+	out := map[string]string{}
+	for _, m := range models {
+		best, bestMerged := "", -1
+		for _, c := range models {
+			if c == m || merged[c] <= merged[m] {
+				continue
+			}
+			if !modelfamily.ProbableDuplicate(m, c) {
+				continue
+			}
+			if merged[c] > bestMerged || (merged[c] == bestMerged && c < best) {
+				best, bestMerged = c, merged[c]
+			}
+		}
+		if best != "" {
+			out[m] = best
+		}
+	}
+	return out
 }
 
 // sortedModelSpellings renders a spelling set for the tooltip, stable and
