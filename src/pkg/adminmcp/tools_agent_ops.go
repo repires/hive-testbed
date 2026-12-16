@@ -43,6 +43,7 @@ func DefaultWriteOps() []WriteOp {
 	ops = append(ops, sessionsPublishWriteOps()...)
 	ops = append(ops, contributorQueueWriteOps()...)
 	ops = append(ops, contributeAdmissionWriteOps()...)
+	ops = append(ops, contributeModelExceptionWriteOps()...)
 	ops = append(ops, advisorWriteOps()...)
 	ops = append(ops, agentSettingsWriteOps()...)
 	ops = append(ops, skinsWriteOps()...)
