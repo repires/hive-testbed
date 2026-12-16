@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-	"github.com/hivecommons/hive/pkg/agentaudit"
 )
 
 // Model-pending admission (hivecommons/hive#24113).
@@ -118,7 +117,11 @@ func (s *wsSession) settleModelPending(msg WSMessage, now time.Time) (stop bool)
 	_ = c.send(WSMessage{Type: "auth_failed", Reason: modelRefusalReason(msg.Model), AcceptedModels: accepted})
 	h.logger.Info("[contribute-ws] model rejected after pending admission",
 		"username", contributorUsername(c), "model", msg.Model, "waited", now.Sub(since).Round(time.Second))
-	h.auditRelay(c, agentaudit.AuditRelayRejected, nil, "reason", reason)
+	backend := msg.CLIBackend
+	if backend == "" {
+		backend = c.cliBackend
+	}
+	h.auditRelayRejected(contributorUsername(c), identityOf(c), msg.Model, backend, c.session, reason)
 	closeWithReason(s.conn, websocket.ClosePolicyViolation, "model not accepted by this hive")
 	return true
 }
