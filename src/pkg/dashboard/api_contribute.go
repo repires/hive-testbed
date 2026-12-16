@@ -825,6 +825,13 @@ func (s *Server) handleContributeStatus(w http.ResponseWriter, r *http.Request) 
 		// #13458: the relay audit level this hive asks contributors to share,
 		// shown on /contribute before setup. "" requests nothing.
 		"audit_share_requested": s.contributeAuditShareRequest(),
+		// #24110: the accepted-models notice the /contribute Onboarding tab shows
+		// before setup (readable model names, the effort floor, and where to ask
+		// for another model). The SAME policy projection the Operations policy
+		// card renders, so a contributor and an operator read one notice; it
+		// carries no accepted names at all when the Model Filter is not
+		// enforced, because then every model IS accepted.
+		"accepted_models_policy": s.buildContributeAdmissionPolicy(),
 	})
 }
 
@@ -1111,26 +1118,35 @@ func (s *Server) handleContributeActivity(w http.ResponseWriter, r *http.Request
 // It is surfaced to the Management & Operations tab so an operator can read what
 // is configured; it adds no controls and changes nothing.
 type ContributeAdmissionPolicy struct {
-	Suspended            bool                                   `json:"suspended"`
-	TitlesMode           string                                 `json:"titles_mode,omitempty"`
-	AuthorsMode          string                                 `json:"authors_mode,omitempty"`
-	LabelsMode           string                                 `json:"labels_mode,omitempty"`
-	DenyTitles           []string                               `json:"deny_titles,omitempty"`
-	DenyAuthors          []string                               `json:"deny_authors,omitempty"`
-	DenyLabels           []string                               `json:"deny_labels,omitempty"`
-	AllowLabels          []string                               `json:"allow_labels,omitempty"`
-	AllowModels          []string                               `json:"allow_models,omitempty"`
-	RepoFilters          map[string]config.ContributeRepoFilter `json:"repo_filters,omitempty"`
-	RejectUnknownModels  bool                                   `json:"reject_unknown_models"`
-	MinReasoningEffort   string                                 `json:"min_reasoning_effort,omitempty"`
-	RejectUnknownEffort  bool                                   `json:"reject_unknown_effort"`
-	SkipAssignedToOthers bool                                   `json:"skip_assigned_to_others"`
-	DisabledTiers        []string                               `json:"disabled_tiers,omitempty"`
-	DisabledRepos        []string                               `json:"disabled_repos,omitempty"`
-	AgentRoleGrantable   []string                               `json:"agent_role_grantable_roles,omitempty"`
-	AgentRoleAssignable  []string                               `json:"agent_role_assignable_roles,omitempty"`
-	AutoPromoteAt        int                                    `json:"auto_promote_at"`
-	TrustedAt            int                                    `json:"trusted_at"`
+	Suspended           bool                                   `json:"suspended"`
+	TitlesMode          string                                 `json:"titles_mode,omitempty"`
+	AuthorsMode         string                                 `json:"authors_mode,omitempty"`
+	LabelsMode          string                                 `json:"labels_mode,omitempty"`
+	DenyTitles          []string                               `json:"deny_titles,omitempty"`
+	DenyAuthors         []string                               `json:"deny_authors,omitempty"`
+	DenyLabels          []string                               `json:"deny_labels,omitempty"`
+	AllowLabels         []string                               `json:"allow_labels,omitempty"`
+	AllowModels         []string                               `json:"allow_models,omitempty"`
+	RepoFilters         map[string]config.ContributeRepoFilter `json:"repo_filters,omitempty"`
+	RejectUnknownModels bool                                   `json:"reject_unknown_models"`
+	// AcceptedModelNames is the READABLE form of AllowModels (#24110): the
+	// owner's display list, or the patterns themselves when none is set. The
+	// accepted-models notice on the contributor page renders these names, never
+	// the raw patterns, because a pattern is not a value a contributor can set.
+	AcceptedModelNames []string `json:"accepted_model_names,omitempty"`
+	// ModelRequestURL is where the notice sends a contributor who wants a model
+	// this hive does not accept (the primary repository's new-issue form when the
+	// owner has set no link).
+	ModelRequestURL      string   `json:"model_request_url,omitempty"`
+	MinReasoningEffort   string   `json:"min_reasoning_effort,omitempty"`
+	RejectUnknownEffort  bool     `json:"reject_unknown_effort"`
+	SkipAssignedToOthers bool     `json:"skip_assigned_to_others"`
+	DisabledTiers        []string `json:"disabled_tiers,omitempty"`
+	DisabledRepos        []string `json:"disabled_repos,omitempty"`
+	AgentRoleGrantable   []string `json:"agent_role_grantable_roles,omitempty"`
+	AgentRoleAssignable  []string `json:"agent_role_assignable_roles,omitempty"`
+	AutoPromoteAt        int      `json:"auto_promote_at"`
+	TrustedAt            int      `json:"trusted_at"`
 }
 
 // buildContributeAdmissionPolicy reads the configured contributor admission
@@ -1163,6 +1179,14 @@ func (s *Server) buildContributeAdmissionPolicy() ContributeAdmissionPolicy {
 	p.DisabledRepos = h.DisabledRepos
 	p.AgentRoleGrantable = contributorAgentRoleGrantableRoles(s.deps.Config)
 	p.AgentRoleAssignable = contributorAgentRoleAssignableRoles(s.deps.Config)
+	// #24110 accepted-models notice. Only published when the filter is actually
+	// ENFORCED — with rejection off (or an empty allowlist) every model is
+	// accepted and naming any would be a lie. The request URL is resolved here so
+	// the page never has to invent a default.
+	if h.AcceptedModelsEnforced() {
+		p.AcceptedModelNames = h.AcceptedModelNames()
+		p.ModelRequestURL = h.ModelRequestURL()
+	}
 	return p
 }
 

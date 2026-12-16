@@ -86479,6 +86479,14 @@ function burnAreaChart() {
       const frameAncestors = (hub.snapshot_frame_ancestors || []);
       const rejectUnknownModels = hub.contribute_reject_unknown_models || false;
       const minEffort = hub.contribute_min_reasoning_effort || '';
+      // #24110: the readable accepted-models notice. The display list is
+      // comma/newline separated, and must line up with the pattern list it
+      // explains — a shorter one would offer a contributor a name the filter
+      // refuses, a longer one hides a pattern the filter enforces.
+      const modelDisplayNames = hub.contribute_model_display_names || '';
+      const modelRequestURL = hub.contribute_model_request_url || '';
+      const modelDisplayNameEntries = String(modelDisplayNames).split(/[\n,]/).map(function(s) { return s.trim(); }).filter(Boolean);
+      const modelDisplayNamesDrift = allowModels.length > 0 && modelDisplayNameEntries.length > 0 && modelDisplayNameEntries.length !== allowModels.length;
       const rejectUnknownEffort = hub.contribute_reject_unknown_effort || false;
       const effortLadder = hub.contribute_reasoning_effort_ladder || ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
       const effortFloorOptions = contributeEffortFloorOptions(effortLadder, minEffort);
@@ -86647,6 +86655,17 @@ function burnAreaChart() {
           <div style="display:flex;gap:var(--sp-2)"><input type="text" id="hub-allow-model-input" placeholder="e.g. claude-opus*, /gemini-\\d/" style="flex:1" data-keydown-action="addHubFilter" data-arg0="contribute_allow_models" data-arg1="hub-allow-model-input" data-prevent="1" data-keys="Enter"><button class="hv-btn btn-primary btn-sm" data-action="addHubFilter" data-arg0="contribute_allow_models" data-arg1="hub-allow-model-input">Add</button></div>
         </div>
 
+        <div class="config-field">
+          <label>Model Display Names ${settingHelpMark('contributor-relay', '', 'Model Display Names', `Readable names the /contribute page and the relay show a contributor instead of the raw patterns above — one per pattern, in the same order (a pattern such as /claude-(opus|sonnet)-5/ is not something anyone can put in AGENT_MODEL). Empty shows the patterns themselves.`)}</label>
+          <textarea id="hub-model-display-names" rows="3" style="width:100%;font-family:var(--font-mono);font-size:0.72rem;resize:vertical" placeholder="Claude Opus 4.5&#10;Claude Sonnet 4.5" data-change-action="markDirty" data-arg0="hub" data-arg1="contribute_model_display_names" data-arg-types="s,s,v">${esc(modelDisplayNames)}</textarea>
+          <div id="hub-model-display-names-note" style="font-size:0.65rem;margin-top:var(--sp-2);display:block;color:${modelDisplayNamesDrift ? 'var(--red)' : 'var(--muted)'}">${modelDisplayNamesDrift ? 'Has ' + modelDisplayNameEntries.length + ' name' + (modelDisplayNameEntries.length === 1 ? '' : 's') + ' for ' + allowModels.length + ' pattern' + (allowModels.length === 1 ? '' : 's') + ' — the notice will show a list that no longer matches what the filter accepts. Fix one list or the other before saving.' : 'One name per allowed pattern, in order. Empty = show the patterns themselves.'}</div>
+        </div>
+
+        <div class="config-field">
+          <label for="hub-model-request-url">Model Request URL ${settingHelpMark('contributor-relay', '', 'Model Request URL', `Where the accepted-models notice sends a contributor who wants a model this hive does not accept — a new-issue form, a discussion thread, a claim process. Empty uses this repository&#8217;s new-issue form.`)}</label>
+          <input type="url" id="hub-model-request-url" style="width:100%" placeholder="https://github.com/hivecommons/hive/issues/new?labels=enhancement" value="${esc(modelRequestURL)}" data-change-action="markDirty" data-arg0="hub" data-arg1="contribute_model_request_url" data-arg-types="s,s,v">
+          <div style="font-size:0.65rem;color:var(--muted);margin-top:var(--sp-2);display:block">Absolute http(s) URL; the server refuses anything else. The empty value and the default both resolve to this repository&#8217;s new-issue form.</div>
+        </div>
         <div class="config-field">
           <label for="hub-min-reasoning-effort">Effort floor ${settingHelpMark('contributor-relay', '', 'Effort floor', `Minimum reasoning effort a contributor relay must run at, compared per backend on minimal &lt; low &lt; medium &lt; high &lt; xhigh &lt; max. A floor above a backend's highest level is met by that backend's highest level. Relays below the floor are rejected at connect time. None = no floor.`)}</label>
           <select id="hub-min-reasoning-effort" data-change-action="markDirty" data-arg0="hub" data-arg1="contribute_min_reasoning_effort" data-arg-types="s,s,v">

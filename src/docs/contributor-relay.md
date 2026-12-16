@@ -392,14 +392,17 @@ export AGENT_MODEL=claude-sonnet-4-6   # or gpt-4o, gemini-2.5-pro, …
 just contribute-hive
 ```
 
-(`GOOSE_MODEL` is honored for goose.) The model is declared to the hive when the relay connects. If the hive's Model Filter rejects it, the relay prints the hive's accepted patterns and exits — switch models and reconnect:
+(`GOOSE_MODEL` is honored for goose.) The model is declared to the hive when the relay connects. If the hive's Model Filter rejects it, the relay prints the readable names this hive accepts and exits — switch models and reconnect:
 
 ```text
 This hive accepts the following models:
-  - claude-opus*
-  - claude-sonnet*
-Set your model: export AGENT_MODEL=<model>
+  - Claude Opus 5
+  - Claude Sonnet 5
+
+Want to use a different model? Put in a request with a maintainer: https://github.com/hivecommons/hive/issues/new?labels=enhancement
 ```
+
+The patterns themselves (`claude-opus*`) still travel as `accepted_models`, and the relay shows them only when the hive sent no readable names. The request link comes from the hive as `model_request_url`; a hive that sets none publishes no request line. The same notice appears on the contributor page's **Onboarding** panel and on the operations policy card, so a hive can name one more model and every surface changes with no deploy.
 
 For model detection and OMP advisor details, see [Model reporting details](#model-reporting-details).
 
@@ -1692,6 +1695,8 @@ Contributors declare their CLI backend and model when the relay connects. The **
 | Control | Config key | Behavior |
 |---|---|---|
 | **Allowed Models** | `contribute_allow_models` | Patterns for acceptable models — presets (`claude-opus*`, `claude-sonnet*`, `gpt-*`, `gemini*`, `deepseek*`) or custom wildcards/regex. A provider-prefixed name such as `anthropic/claude-opus-5-5` is checked both as reported and without its prefix, so `claude-opus*` admits it. **Empty list = all models accepted.** |
+| **Model Display Names** | `contribute_model_display_names` | Comma-separated readable names for the accepted models, one per `contribute_allow_models` entry (empty entries collapse, duplicates drop). Shown instead of the patterns in the relay's refusal notice and on the contributor page. **Empty = the patterns are shown**; a partial list falls back to the patterns, and the settings editor warns when the counts drift apart. Only published when the Model Filter is enforced. |
+| **Model Request URL** | `contribute_model_request_url` | Absolute `http(s)` link where a contributor asks this hive's maintainers for another model. Printed under the accepted-models notice by the relay and on the contributor page, and defaulted to the primary repo's issue form (`https://github.com/hivecommons/hive/issues/new?labels=enhancement`) when unset. Non-absolute URLs are rejected with `400` by `PUT /api/config/governor/hub`. |
 | **Reject Unknown Models** | `contribute_reject_unknown_models` | When on (and the allowlist is non-empty), a contributor whose model matches nothing on the list is rejected **at connect time**. The rejection message echoes the accepted patterns, so the contributor knows what to switch to. A relay that connects before it has detected its model is admitted as pending instead: it is assigned no work until a later `ready` names a model, that name is checked against the list the same way, and a relay that names none within 5 minutes is rejected with a message saying how to set one. The 5-minute limit is checked when the relay next sends `ready` or declares standby, so a pending relay that sends neither keeps its connection, still with no work, until it disconnects. |
 
 This is the admin's quality floor: a hive doing subtle refactors can require `claude-opus*`/`claude-sonnet*`, while a hive full of `good-first-issue` label work can accept anything, including local Ollama models.

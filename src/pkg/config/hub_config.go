@@ -218,6 +218,19 @@ type HubConfig struct {
 	ContributeDenyAuthors         []string `yaml:"contribute_deny_authors"`
 	ContributeAllowModels         []string `yaml:"contribute_allow_models"`
 	ContributeRejectUnknownModels bool     `yaml:"contribute_reject_unknown_models"`
+	// ContributeModelDisplayNames is the READABLE form of ContributeAllowModels
+	// shown to a contributor before they set up a relay (hivecommons/hive#24110):
+	// a comma- or newline-separated list ("Claude Opus 5, Claude Sonnet 5")
+	// beside the raw patterns, because a pattern such as
+	// /claude-(opus|sonnet)-5/ is not a value anyone can put in AGENT_MODEL.
+	// Empty means the patterns themselves are shown, which is the historical
+	// behaviour; see HubConfig.AcceptedModelNames.
+	ContributeModelDisplayNames string `yaml:"contribute_model_display_names,omitempty"`
+	// ContributeModelRequestURL is where the accepted-models notice sends a
+	// contributor who wants a model this hive does not accept. Empty means the
+	// default: a new issue on this hive's primary repository; see
+	// HubConfig.ModelRequestURL.
+	ContributeModelRequestURL string `yaml:"contribute_model_request_url,omitempty"`
 	// ContributeMinReasoningEffort is the contributor reasoning-effort floor:
 	// a relay whose reported reasoning_effort ranks below it on
 	// ReasoningEffortLadder (minimal < low < medium < high < xhigh < max) is

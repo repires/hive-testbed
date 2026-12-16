@@ -918,6 +918,15 @@ type WSMessage struct {
 	Summary        string   `json:"summary,omitempty"`
 	TmuxOutput     []string `json:"tmux_output,omitempty"`
 	AcceptedModels []string `json:"accepted_models,omitempty"`
+	// AcceptedModelNames and ModelRequestURL carry the hive's accepted-models
+	// NOTICE (hivecommons/hive#24110) beside AcceptedModels on an auth_failed
+	// model refusal: the readable names a contributor can act on (a pattern such
+	// as /claude-(opus|sonnet)-5/ is not a value anyone can set), and where to
+	// ask this hive for a different model. Both are new keys rather than a
+	// change to AcceptedModels so the existing raw-pattern contract stays
+	// intact for every other consumer.
+	AcceptedModelNames []string `json:"accepted_model_names,omitempty"`
+	ModelRequestURL    string   `json:"model_request_url,omitempty"`
 	// MinReasoningEffort is the hive's contributor reasoning-effort floor,
 	// echoed on an auth_failed effort rejection so the relay knows what to
 	// raise its effort to.
@@ -3904,7 +3913,8 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 	if allowed, acceptedModels := h.checkModelAllowedFor(profile, msg.Model); !allowed && msg.Model == "" {
 		modelPending = true
 	} else if !allowed {
-		_ = sendJSON(s.conn, WSMessage{Type: "auth_failed", Reason: modelRefusalReason(msg.Model), AcceptedModels: acceptedModels})
+		names, requestURL := h.acceptedModelNotice()
+		_ = sendJSON(s.conn, WSMessage{Type: "auth_failed", Reason: modelRefusalReason(msg.Model), AcceptedModels: acceptedModels, AcceptedModelNames: names, ModelRequestURL: requestURL})
 		h.logger.Info("[contribute-ws] model rejected", "username", profile.GitHubUsername, "model", msg.Model)
 		h.auditRelayAs(profile.GitHubUsername, "", agentaudit.AuditRelayRejected, nil, "reason", "model_not_accepted")
 		closeWithReason(s.conn, websocket.ClosePolicyViolation, "model not accepted by this hive")
@@ -4851,6 +4861,7 @@ func (s *wsSession) handleReady(msg WSMessage) (stop bool) {
 			if !allowed {
 				taskMsg := h.taskUnavailable(taskUnavailableModelNotAccepted)
 				taskMsg.AcceptedModels = accepted
+				taskMsg.AcceptedModelNames, taskMsg.ModelRequestURL = h.acceptedModelNotice()
 				taskMsg.Message = fmt.Sprintf("Model %q is not accepted by this hive", msg.Model)
 				_ = s.contributor.send(*taskMsg)
 				h.logger.Info("[contribute-ws] model rejected on ready",

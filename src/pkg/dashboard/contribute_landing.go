@@ -1087,6 +1087,15 @@ select.admin-act{min-width:0;max-width:100%%}
 .cc-audit-share{margin-bottom:var(--sp-5);background:var(--surface-2);border:1px solid var(--line-strong);border-left:3px solid var(--cc-accent);border-radius:var(--r);padding:var(--sp-5) var(--sp-6);font-size:var(--fs-base);color:var(--text);line-height:1.5}
 .cc-audit-share strong{color:var(--text)}
 .cc-audit-share a{color:var(--cc-accent)}
+/* #24110 accepted-models notice: readable accepted-model names, the effort floor
+   and how to ask for another model. Same visual register as the audit-share
+   notice above — one sober block, one sentence per line. */
+.cc-accepted-models{margin-bottom:var(--sp-5);background:var(--surface-2);border:1px solid var(--line-strong);border-left:3px solid var(--cc-accent);border-radius:var(--r);padding:var(--sp-5) var(--sp-6);font-size:var(--fs-base);color:var(--text);line-height:1.5}
+.cc-accepted-models[hidden]{display:none}
+.cc-accepted-models p{margin:var(--sp-0) var(--sp-0) var(--sp-2)}
+.cc-accepted-models p:last-child{margin-bottom:var(--sp-0)}
+.cc-accepted-models strong{color:var(--text)}
+.cc-accepted-models a{color:var(--cc-accent)}
 /* Your assignments (#13454): the caller's own relay_* audit rows, read-only. */
 .cc-assign-card{margin-bottom:var(--sp-7)}
 .cc-assign-card[hidden]{display:none}
@@ -1768,6 +1777,13 @@ Choose <strong>Apple MLX</strong> above for copy-pastable installation, model ve
 </div>
 <p style="color:var(--text-muted);margin-bottom:var(--sp-4)">Copy and paste these commands to get started:</p>
 <div id="onboarding-announcement" class="announcement-reverse" role="status"></div>
+<!-- #24110 accepted-models notice: the models this hive accepts, the effort floor
+     and how to ask for another model, BEFORE the setup commands. Filled from the
+     live policy snapshot (renderAcceptedModelsPolicy), never baked into the
+     template, so a hive that changes its filter changes what a contributor reads
+     without a redeploy. Hidden when there is nothing to say -- an unenforced
+     filter accepts every model, and a hive with no floor sets none. -->
+<div id="onboarding-accepted-models" class="cc-accepted-models" role="note" hidden></div>
 <div id="onboarding-audit-share" class="cc-audit-share" role="note" hidden><strong>This hive requests relay audit level <code class="level"></code>.</strong> It is a request, not an admission condition: your relay keeps its audit record on your machine and uploads nothing unless you opt in for this hive with <code>hivectl hives set &lt;name&gt; --share-audit <span class="level"></span></code> (never above your <code>--audit-level</code>). The relay-side flag lands with the v6 follow-up to #13458; until then no relay sends an audit record and this hive is simply ready for it. See <a href="https://github.com/hivecommons/hive/blob/{{HIVE_BRANCH}}/src/docs/contributor-relay.md#sharing-your-audit-record-with-a-hive---share-audit" target="_blank" rel="noopener">sharing your audit record</a>.</div>
 <div style="margin-top:var(--sp-6);background:var(--surface-0);border:1px solid var(--line-strong);border-radius:8px;padding:var(--sp-6);position:relative">
 <button id="copy-btn" class="hv-btn btn-primary btn-sm cc-copy-overlay">Copy</button>
@@ -2971,7 +2987,7 @@ function ccRenderHelpLinks(){
   });
 }
 function ccLoadHelpLinks(){
-  fetch('/api/contribute/status').then(function(r){return r.json();}).then(function(d){if(d){ccSetHelpLinks(d.help_links||[]);ccSetAuditShareRequest(d.audit_share_requested||'');}}).catch(function(){});
+  fetch('/api/contribute/status').then(function(r){return r.json();}).then(function(d){if(d){ccSetHelpLinks(d.help_links||[]);ccSetAuditShareRequest(d.audit_share_requested||'');renderAcceptedModelsPolicy(d.accepted_models_policy||null);}}).catch(function(){});
 }
 // #13458: show the relay audit level this hive requests BEFORE setup, so a
 // contributor sees it before deciding whether to opt in with --share-audit.
@@ -2981,6 +2997,44 @@ function ccSetAuditShareRequest(level){
   if(['lifecycle','commands','reasoning'].indexOf(level)<0){box.hidden=true;return;}
   box.querySelectorAll('.level').forEach(function(el){el.textContent=level;});
   box.hidden=false;
+}
+// #24110 accepted-models notice. ONE renderer for both surfaces (the Onboarding
+// notice above and the Operations policy card) so the readable names, the effort
+// floor and the request line cannot drift apart between them; both read the same
+// policy payload from /api/contribute/status and /api/contribute/fleet. The
+// backend refuses to publish accepted names at all when its Model Filter is not
+// enforced, so this falls back to the raw allowlist patterns only to stay
+// readable on relays that never enriched them, and shows nothing when a policy
+// names no models and sets no floor.
+function ccAcceptedModelsPolicy(p){
+  if(!p)return null;
+  var patterns=(p.allow_models||[]);
+  var names=(p.accepted_model_names&&p.accepted_model_names.length)?p.accepted_model_names:patterns;
+  var enforced=!!p.reject_unknown_models&&patterns.length>0;
+  var showModels=enforced&&names.length>0;
+  var floor=p.min_reasoning_effort||'';
+  var url=p.model_request_url||'';
+  if(!showModels&&!floor)return null;
+  return {showModels:showModels,names:names.map(esc),floor:floor,url:url};
+}
+function ccAcceptedModelsHTML(p){
+  var n=ccAcceptedModelsPolicy(p);
+  if(!n)return '';
+  var lines=[];
+  if(n.showModels){
+    lines.push('<p><strong>Models this hive accepts:</strong> '+n.names.join(', ')+'.</p>');
+  }
+  if(n.floor)lines.push('<p>Minimum reasoning effort: <strong>'+esc(n.floor)+'</strong>.</p>');
+  if(n.showModels&&n.url){
+    lines.push('<p>Want to use a different model? <a href="'+esc(n.url)+'" target="_blank" rel="noopener noreferrer">Put in a request with a maintainer</a>.</p>');
+  }
+  return lines.join('');
+}
+function renderAcceptedModelsPolicy(p){
+  var box=document.getElementById('onboarding-accepted-models');if(!box)return;
+  var html=ccAcceptedModelsHTML(p);
+  box.innerHTML=html;
+  box.hidden=!html;
 }
 // Tab switching for the /contribute page. Additive: leaves onboarding intact.
 var tabs=document.querySelectorAll('.page-tab');
@@ -6647,6 +6701,12 @@ function renderPolicy(p){
         '; labels '+esc(f.labels_mode||'deny')+' '+list(f.deny_labels)+'</div>';
     }).join('');
   }
+  /* #24110: the contributor-facing accepted-models notice, rendered by the SAME
+     function that paints the Onboarding tab so an operator here reads exactly
+     what a contributor reads there. It leads the card because it is the part of
+     the policy a contributor acts on. */
+  var notice=ccAcceptedModelsHTML(p);
+  var noticeHTML=notice?'<div class="cc-accepted-models" role="note">'+notice+'</div>':'';
   var rows=[
     ['Contribute queue',p.suspended?'<span class="pill pill-blocked">suspended</span>':'<span class="pill pill-passed">active</span>'],
     ['Title filter',esc(p.titles_mode||'deny')+': '+list(p.deny_titles)],
@@ -6667,7 +6727,7 @@ function renderPolicy(p){
     ['Auto-promote at',esc(p.auto_promote_at)+' tasks that produced a PR &rarr; contributor'],
     ['Trusted at','~'+esc(p.trusted_at)+' PR tasks, then granted by a maintainer']
   ];
-  el.innerHTML=rows.map(function(r){return '<div class="policy-row"><span class="policy-key">'+r[0]+'</span><span class="policy-val">'+r[1]+'</span></div>';}).join('')+
+  el.innerHTML=noticeHTML+rows.map(function(r){return '<div class="policy-row"><span class="policy-key">'+r[0]+'</span><span class="policy-val">'+r[1]+'</span></div>';}).join('')+
     '<p class="ops-note">Promotion counts completions that reported a pull request (not bare completed tasks). Auto-promotion only lifts newcomer &rarr; contributor; the trusted tier is granted by an operator, not unlocked automatically.</p>';
 }
 // safeRender runs one panel render in isolation: a throw in one panel must NOT
@@ -6910,6 +6970,9 @@ async function opsPoll(){
     safeRender('clankers',function(){renderClankers((data&&data.clankers)||[]);});
     safeRender('work',function(){renderWork((data&&data.work)||[]);});
     safeRender('policy',function(){renderPolicy(data&&data.policy);});
+    // #24110: keep the Onboarding accepted-models notice in step with the fleet
+    // snapshot too — one source (renderAcceptedModelsPolicy), two writers.
+    safeRender('accepted-models',function(){renderAcceptedModelsPolicy(data&&data.policy);});
     // Cooldown / in-flight tallies (#2649 companion): stash the read-only counts
     // from the fleet payload so the ready-queue header can annotate "N ready" with
     // "M in cooldown / K in flight", and the Management cooldown control can show

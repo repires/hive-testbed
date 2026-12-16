@@ -62,6 +62,22 @@ func (h *ContributeWSHub) checkModelAllowedFor(p *ContributorProfile, model stri
 	return false, accepted
 }
 
+// acceptedModelNotice is the readable accepted-models notice (#24110) sent
+// beside a raw-pattern list on a model refusal: the names a contributor can
+// act on (the allowlist patterns themselves when the owner has set none) and
+// where to ask this hive for a different model. Both come back empty when the
+// hive enforces no filter, so no surface may claim one does.
+func (h *ContributeWSHub) acceptedModelNotice() ([]string, string) {
+	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
+		return nil, ""
+	}
+	cfg := h.server.deps.Config.Hub
+	if !cfg.AcceptedModelsEnforced() {
+		return nil, ""
+	}
+	return cfg.AcceptedModelNames(), cfg.ModelRequestURL()
+}
+
 // checkEffortAllowedFor is checkEffortAllowed with the contributor's exception.
 func (h *ContributeWSHub) checkEffortAllowedFor(p *ContributorProfile, backend, effort string) (bool, string) {
 	ok, floor := h.checkEffortAllowed(backend, effort)
