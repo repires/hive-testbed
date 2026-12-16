@@ -57,6 +57,10 @@ jobs:
           node-version: 22
       - name: Quality gate
         id: gate
+        # The verdict lives in the testbed/quality-gate commit status below
+        # (steps.gate.outcome still reports failure). Keep the run itself green
+        # so a failing relay PR does not send a "workflow run failed" email.
+        continue-on-error: true
         run: bash "$RUNNER_TEMP/quality-gate.sh" "$RUNNER_TEMP/changed.txt"
       - name: Post status
         if: always()
