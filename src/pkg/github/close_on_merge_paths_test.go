@@ -920,3 +920,122 @@ func TestCloseOnMergeBackfillSkipsUnwatchedCrossRepoPR(t *testing.T) {
 		t.Fatalf("log = %s, want Info and no WARN", logs.String())
 	}
 }
+
+
+// TestCloseOnMerge5xxWarnsAndRetries verifies that 5xx errors on PR read trigger
+// a warning on the first sweep, retry on the second sweep, and settle on the
+// third sweep when the PR becomes readable. The timeline handler must return
+// valid data so IssueTimelineSince() does NOT return timeline_read_failed.
+func TestCloseOnMerge5xxWarnsAndRetries(t *testing.T) {
+	var prGets []string
+	var timelineGets int
+	// Invalidate PR cache between sweeps to ensure consistent behavior
+	sharedPRDetailCache.invalidate("o/r", 42)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/repos/o/r/pulls/"):
+			prGets = append(prGets, r.URL.Path)
+			timelineGets++
+			// Return 503 on first 2 total calls, then 200 with PR data on 3rd+ call
+			// Pattern across 3 sweeps: 503, 503, 200
+			if len(prGets) <= 2 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"number": 42, "title": "fix", "body": "Fixes #7", "merged": true,
+				"merged_at": "2026-10-09T12:00:00Z", "merge_commit_sha": "abcdef0123456789",
+				"user": map[string]string{"login": "hive[bot]"},
+				"head": map[string]string{"ref": "scanner/fix-7", "sha": "headsha"},
+				"base": map[string]any{"repo": map[string]string{"full_name": "o/r"}},
+			})
+		case r.Method == "GET" && r.URL.Path == "/repos/o/r/issues":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"number": 7, "state": "open", "body": "body", "labels": []map[string]string{}},
+				{"number": 10, "state": "open", "body": "body", "labels": []map[string]string{}},
+				{"number": 14, "state": "open", "body": "body", "labels": []map[string]string{}},
+			})
+		case r.Method == "GET" && r.URL.Path == "/repos/o/r/issues/7":
+			_ = json.NewEncoder(w).Encode(map[string]any{"number": 7, "state": "open", "body": "body", "labels": []map[string]string{}})
+		case r.Method == "GET" && r.URL.Path == "/repos/o/r/issues/7/timeline":
+			// Return valid timeline event so IssueTimelineSince() does NOT return error
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"event": "opened", "actor": map[string]any{"login": "hive[bot]"}, "id": 1},
+			})
+		case r.Method == "GET" && r.URL.Path == "/repos/o/r/issues/7/comments":
+			_ = json.NewEncoder(w).Encode([]map[string]string{})
+		case r.Method == "POST" && r.URL.Path == "/repos/o/r/issues/7/comments":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 1})
+		case r.Method == "PATCH" && r.URL.Path == "/repos/o/r/issues/7":
+			_ = json.NewEncoder(w).Encode(map[string]any{"number": 7, "state": "closed"})
+		case r.Method == "DELETE" && strings.Contains(r.URL.Path, "/labels/"):
+			w.WriteHeader(http.StatusNotFound)
+		default:
+			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+
+	ledger := NewClaimLedger(filepath.Join(t.TempDir(), "ledger3.json"), nil)
+	// Only one claim: issue 7, PR 42, merged
+	if err := ledger.Record(IssueClaim{
+		Repo:    "o/r",
+		Issue:   7,
+		PRNumber: 42,
+		PRRepo:  "o/r",
+		MergedPR: true,
+	}); err != nil {
+		t.Fatalf("record claim: %v", err)
+	}
+
+	var logBuf strings.Builder
+	logger := slog.New(slog.NewTextHandler(&logBuf, nil))
+	c := newTestClient(t, srv, "o", []string{"r"})
+
+	// First sweep: 503 should warn, claim should not settle
+	results := c.CloseOnMergeForLedger(context.Background(), ledger, CloseOnMergeOptions{
+		Identity: HiveIdentity{AppLogin: "hive[bot]"},
+		Logger:   logger,
+	})
+	if len(results) != 0 {
+		t.Fatalf("first sweep results = %+v, want empty (503 warns)", results)
+	}
+	if !strings.Contains(logBuf.String(), "could not read merged PR") {
+		t.Fatalf("first sweep: expected warning about PR read, log = %s", logBuf.String())
+	}
+
+	// Invalidate PR cache for second sweep
+	sharedPRDetailCache.invalidate("o/r", 42)
+
+	// Second sweep: 503 should still warn (retry), claim should not settle yet
+	logBuf.Reset()
+	results = c.CloseOnMergeForLedger(context.Background(), ledger, CloseOnMergeOptions{
+		Identity: HiveIdentity{AppLogin: "hive[bot]"},
+		Logger:   logger,
+	})
+	if len(results) != 0 {
+		t.Fatalf("second sweep results = %+v, want empty (503 warns retry)", results)
+	}
+	if !strings.Contains(logBuf.String(), "could not read merged PR") {
+		t.Fatalf("second sweep: expected warning about PR read, log = %s", logBuf.String())
+	}
+
+	// Invalidate PR cache for third sweep
+	sharedPRDetailCache.invalidate("o/r", 42)
+
+	// Third sweep: PR now returns 200, claim should settle
+	// Note: prGets is NOT reset here, so len accumulates across all sweeps
+	logBuf.Reset()
+	results = c.CloseOnMergeForLedger(context.Background(), ledger, CloseOnMergeOptions{
+		Identity: HiveIdentity{AppLogin: "hive[bot]"},
+		Logger:   logger,
+	})
+	t.Logf("third sweep: results=%v, len(prGets)=%d, log=%s", results, len(prGets), logBuf.String())
+	if len(results) != 1 {
+		t.Fatalf("third sweep results = %+v, want 1 settled claim, got %d", results, len(results))
+	}
+	if results[0].Issue != 7 || results[0].PR != 42 || results[0].Action != CloseOnMergeClosed {
+		t.Fatalf("third sweep result = %+v, want issue 7 closed by PR 42", results[0])
+	}
+}
