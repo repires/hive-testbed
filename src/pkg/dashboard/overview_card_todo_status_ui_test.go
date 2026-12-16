@@ -60,12 +60,12 @@ for (const [kind, slices] of [['issues', overviewIssueBandSlices([repoA])], ['pr
   const legend = overviewLegendHTML(slices, kind, { exportFormat: 'csv' });
   const items = legendItems(legend);
   // The two headings, in order, Needs a person first.
-  assert.deepEqual(items.filter(i => i.section).map(i => [i.label, i.note]), [['Needs a person', ''], ['Status', 'nothing for a person to do']], kind);
-  assert.ok(items[0].section && items[0].label === 'Needs a person', kind + ': the legend opens with Needs a person');
+  assert.deepEqual(items.filter(i => i.section).map(i => [i.label, i.note]), [['Your turn', ''], ['Status', 'nothing for a person to do']], kind);
+  assert.ok(items[0].section && items[0].label === 'Your turn', kind + ': the legend opens with Needs a person');
   // Needs a person: exactly the Your turn bands (hide-at-zero ones hidden),
   // plain rows in plot order, then the subtotal, then the unexplained
   // warning row.
-  const todo = sectionOf(items, 'Needs a person');
+  const todo = sectionOf(items, 'Your turn');
   const yourTurn = slices.filter(s => s.group === 'your-turn');
   const at = todo.findIndex(r => r.cls.includes('overview-chart-legend-subtotal'));
   const todoRows = todo.slice(0, at);
@@ -76,7 +76,7 @@ for (const [kind, slices] of [['issues', overviewIssueBandSlices([repoA])], ['pr
   assert.deepEqual(afterTotal.map(r => r.key), ['unexplained'], kind + ': the unexplained row follows the subtotal');
   assert.ok(!afterTotal[0].cls.includes('overview-chart-legend-warning') && !afterTotal[0].cls.includes('overview-chart-legend-zero'), kind + ': at 0 it is not a warning and never dims');
   assert.equal(afterTotal[0].note, 'should be 0', kind);
-  assert.equal(todoTotal.label, 'Needs a person');
+  assert.equal(todoTotal.label, 'Your turn');
   assert.ok(todoTotal.cls.includes('overview-chart-legend-subtotal') && !todoTotal.cls.includes('overview-chart-legend-zero'), kind + ' Needs a person subtotal');
   assert.equal(todoTotal.swatch, 'overview-card-group-your-turn', kind + ': the Your turn dot');
   assert.equal(todoTotal.spoken, ' total');
@@ -117,18 +117,18 @@ for (const [kind, slices] of [['issues', overviewIssueBandSlices([repoA])], ['pr
 }
 // The fixture's numbers: issues 3 to do of 7, PRs 1 of 7.
 const issueItems = legendItems(overviewLegendHTML(overviewIssueBandSlices([repoA]), 'issues', {}));
-assert.equal(issueItems.find(i => !i.section && i.label === 'Needs a person').count, '3 · 42.9%');
+assert.equal(issueItems.find(i => !i.section && i.label === 'Your turn').count, '3 · 42.9%');
 assert.equal(issueItems.find(i => !i.section && i.label === 'Status').count, '4 · 57.1%');
 const prItems = legendItems(overviewLegendHTML(overviewPRBandSlices([repoA]), 'prs', {}));
-assert.equal(prItems.find(i => !i.section && i.label === 'Needs a person').count, '1 · 14.3%');
+assert.equal(prItems.find(i => !i.section && i.label === 'Your turn').count, '1 · 14.3%');
 assert.equal(prItems.find(i => !i.section && i.label === 'Status').count, '6 · 85.7%');
 // The percent-only label mode applies to the subtotals too.
-assert.equal(legendItems(overviewLegendHTML(overviewIssueBandSlices([repoA]), 'issues', { labelMode: 'percent' })).find(i => !i.section && i.label === 'Needs a person').count, '42.9%');
+assert.equal(legendItems(overviewLegendHTML(overviewIssueBandSlices([repoA]), 'issues', { labelMode: 'percent' })).find(i => !i.section && i.label === 'Your turn').count, '42.9%');
 // Nothing for you to do: Needs a person still shows, at 0, and never dims.
 const idle = cardRepoA();
 for (const list of ['actionableIssues', 'nonActionableIssues']) idle[list] = idle[list].filter(r => r.card_group !== 'your-turn');
 const idleItems = legendItems(overviewLegendHTML(overviewIssueBandSlices([idle]), 'issues', {}));
-const idleTodo = idleItems.find(i => !i.section && i.label === 'Needs a person');
+const idleTodo = idleItems.find(i => !i.section && i.label === 'Your turn');
 assert.equal(idleTodo.count, '0 · 0.0%');
 assert.ok(!idleTodo.cls.includes('overview-chart-legend-zero'));
 // Without a kind (the legend drawn inside the donut) no row has a download.
@@ -160,8 +160,8 @@ const keys = slices.map(s => s.key);
 assert.equal(keys.indexOf('unexplained'), keys.indexOf('to-close') + 1, 'the donut keeps unexplained in plot order');
 const total = sumOf(slices);
 const items = legendItems(overviewLegendHTML(slices, 'prs', { exportFormat: 'csv' }));
-const todo = sectionOf(items, 'Needs a person');
-const at = todo.findIndex(r => r.label === 'Needs a person');
+const todo = sectionOf(items, 'Your turn');
+const at = todo.findIndex(r => r.label === 'Your turn');
 assert.ok(at > 0, 'the Needs a person subtotal');
 assert.equal(todo[at].count, '2 · ' + pct(2, total), 'the subtotal still counts the unexplained PR');
 assert.ok(!todo.slice(0, at).some(r => r.key === 'unexplained'), 'not among the to-do rows');
@@ -203,7 +203,7 @@ for (const [kind, field, slices] of [['issues', 'issues', overviewIssueBandSlice
   const total = sumOf(slices);
   if (!total) continue;
   const items = legendItems(overviewLegendHTML(slices, kind, {}));
-  const todo = items.find(i => !i.section && i.label === 'Needs a person');
+  const todo = items.find(i => !i.section && i.label === 'Your turn');
   const status = items.find(i => !i.section && i.label === 'Status');
   // The groups count the rows on the donuts.
   const others = card.groups.filter(g => g.key !== 'your-turn').reduce((n, g) => n + Number(g[field] || 0), 0);

@@ -378,8 +378,8 @@
     }
     function stageTrackerNeedsHumanChipHtml(nh) {
       if (!nh) return '';
-      const tip = (nh.on ? 'Remove the Needs human filter. ' : '') + STAGE_TRACKER_NEEDS_HUMAN_TIP;
-      return `<button type="button" class="ham-chip ham-needs-human-chip" data-action="hamFilter" data-arg0="needsHuman" data-arg1="toggle" aria-pressed="${nh.on ? 'true' : 'false'}" title="${esc(tip)}">🙋 Needs human<span class="ham-chip-n">${nh.count}</span></button>`;
+      const tip = (nh.on ? 'Remove the Your turn filter. ' : '') + STAGE_TRACKER_NEEDS_HUMAN_TIP;
+      return `<button type="button" class="ham-chip ham-needs-human-chip" data-action="hamFilter" data-arg0="needsHuman" data-arg1="toggle" aria-pressed="${nh.on ? 'true' : 'false'}" title="${esc(tip)}">Your turn<span class="ham-chip-n">${nh.count}</span></button>`;
     }
     function stageTrackerOnHoldChipHtml(oh) {
       if (!oh) return '';
@@ -409,7 +409,7 @@
       return (data.rows.length === data.total ? data.total + ' labels' : data.rows.length + ' of ' + data.total + ' labels') + ' · ' + data.selected + ' selected';
     }
     // Redraw the open dialog. While the filter box has focus only the list,
-    // the count, the Clear button and the Needs human chip are patched so a
+    // the count, the Clear button and the Your turn chip are patched so a
     // poll-driven render never steals the caret.
     function stageTrackerRenderLabelDialog() {
       const body = document.getElementById('activity-monitor-labels-body');

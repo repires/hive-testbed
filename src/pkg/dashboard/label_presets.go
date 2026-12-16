@@ -52,7 +52,7 @@ const (
 //     waits for a maintainer to triage it before the hive may pick it up.
 //
 // The list still rides the stage-tracker payload
-// (StageTrackerResponse.NeedsHumanLabels) for the Projects preset, but the
+// (StageTrackerResponse.NeedsHumanLabels) for the Person-only labels preset, but the
 // Hive activity monitor's own "Needs human" chip no longer reads it —
 // labels such as needs-signal or hold put rows nobody waits on under the
 // chip (hivecommons/hive#15008); it uses stageTrackerNeedsHuman instead.
@@ -102,7 +102,7 @@ func labelPresets(cfg *config.Config, hiveID string) []FrontendLabelPreset {
 	return []FrontendLabelPreset{
 		{
 			Key:         labelPresetNeedsHumanKey,
-			Label:       "Needs human",
+			Label:       "Person-only labels",
 			Description: "Open issues and PRs parked on an escalation, hard-suppress, hold, needs-author or needs-triage label — waiting on a person, not on an agent",
 			Labels:      needsHumanPresetLabels(cfg, hiveID),
 		},
