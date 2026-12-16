@@ -1,0 +1,1 @@
+- The contributor relay now advances `AGENT_MODEL_ROTATION` before sending `ready`, so the model named on `ready` is the model the dispatched task runs. When the hub refuses a rotated model (`model_not_accepted`), the relay skips that entry, logs it, and stops asking for work once every rotation entry has been refused ([#13](https://github.com/repires/hive-testbed/issues/13)).

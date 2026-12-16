@@ -162,17 +162,34 @@ const MODEL_ROTATION_SEED = process.env.HIVE_CONTAINER_NAME || process.env.AGENT
 const MODEL_ROTATION = !MODEL
   ? createModelRotation(parseModelRotation(process.env.AGENT_MODEL_ROTATION), MODEL_ROTATION_SEED)
   : null;
-let modelRotationDispatched = false;
+let modelRotationReadySeen = false;
+// #13: rotation entries the hive has refused on a `ready`
+// (task_unavailable/model_not_accepted), plus the one-shot flag that makes
+// the next ready skip past them instead of naming a refused model again.
+const MODEL_ROTATION_REFUSED = new Set();
+let modelRotationRefusalAdvance = false;
 if (MODEL_ROTATION && MODEL_ROTATION.size) {
   MODEL = MODEL_ROTATION.current();
   PI_SELECTION = parsePiModelSelection(MODEL);
   console.log(`Model rotation: ${MODEL_ROTATION.size} models from AGENT_MODEL_ROTATION; starting with ${MODEL} (seed ${MODEL_ROTATION_SEED})`);
 }
-function advanceModelRotationForTask() {
+// #13: choose the model the NEXT `ready` will name, before that ready is
+// sent — the hub re-checks the model on `ready`, so the model it admits
+// must be the model a task dispatched in answer to that ready runs. The
+// first ready keeps the startup pick (the fleet-spread seed); each later
+// fresh ask advances once; a retry of the same ask keeps the model unless
+// `force` (a refusal) says skip ahead. Entries the hive refused are walked
+// past. Called only from requestWork, at the point a ready actually sends.
+function advanceModelRotationForReady(force) {
   if (!MODEL_ROTATION || !MODEL_ROTATION.size) return;
-  if (!modelRotationDispatched) { modelRotationDispatched = true; return; }
-  const next = MODEL_ROTATION.advance();
-  if (next !== MODEL) {
+  if (!modelRotationReadySeen) { modelRotationReadySeen = true; return; }
+  if (!force) return;
+  let next = MODEL;
+  for (let i = 0; i < MODEL_ROTATION.size; i++) {
+    next = MODEL_ROTATION.advance();
+    if (!MODEL_ROTATION_REFUSED.has(next)) break;
+  }
+  if (next !== MODEL && !MODEL_ROTATION_REFUSED.has(next)) {
     MODEL = next;
     if (BACKEND === 'pi') PI_SELECTION = parsePiModelSelection(MODEL);
     console.log(`Model rotation: next model ${MODEL}`);
@@ -3597,6 +3614,11 @@ function requestWork(hub, trigger, expectedConnectGeneration = null) {
   // A retry is the same question asked again; only the first ask per trigger is
   // worth a line, and it names the hive so several connections can be told apart.
   (/_retry$/.test(trigger) ? debugLog : console.log)(`Requesting work from ${hiveShortName(hub)} (trigger=${trigger}, conn=${conn}, request=${request})`);
+  // #13: advance before the ready leaves, so it names the model the next
+  // dispatched task will run. A retry re-asks the same question (same
+  // model) unless the hub refused that model in between.
+  advanceModelRotationForReady(modelRotationRefusalAdvance || !/_retry$/.test(trigger));
+  modelRotationRefusalAdvance = false;
   sendTo(hub, { type: 'ready', seq: nextSeq() });
   return hub.readyOutstanding;
 }
@@ -8962,7 +8984,6 @@ function runHeadlessTask(task) {
     return;
   }
 
-  advanceModelRotationForTask();
   let built;
   try {
     built = buildHeadlessArgv(prompt);
@@ -15312,6 +15333,28 @@ function handleMessage(data, hub) {
         console.log(`Ignoring task_unavailable from inactive hub ${hub.url}`);
         break;
       }
+      // #13: the hub re-checks the model named on `ready` and refuses
+      // unlisted ones with reason model_not_accepted (plus the accepted
+      // list). Skip that rotation entry and re-ask at once naming the next
+      // one; when every entry has been refused, stop asking for work
+      // instead of re-offering a refused model forever. Without rotation
+      // there is nothing to skip to — fall through to the normal retry.
+      if (msg.reason === 'model_not_accepted') {
+        const refusedModel = MODEL;
+        const accepted = Array.isArray(msg.accepted_models) && msg.accepted_models.length ? msg.accepted_models.join(', ') : '';
+        console.log(`Hive refused model ${refusedModel || '(none named)'} on ready (model_not_accepted)${accepted ? `; accepted models: ${accepted}` : ''}${msg.message ? ` — ${sanitizeHubText(msg.message)}` : ''}`);
+        if (MODEL_ROTATION && MODEL_ROTATION.size) {
+          MODEL_ROTATION_REFUSED.add(refusedModel);
+          if (MODEL_ROTATION_REFUSED.size >= MODEL_ROTATION.size) {
+            console.error(`Model rotation stopped: the hive refused every entry in AGENT_MODEL_ROTATION (${[...MODEL_ROTATION_REFUSED].join(', ')}) — not asking for work again`);
+            break;
+          }
+          console.log(`Model rotation: skipping refused model ${refusedModel}; asking again with the next entry`);
+          modelRotationRefusalAdvance = true;
+          requestWork(hub, 'model_refused_retry');
+          break;
+        }
+      }
       // hivecommons/hive#22785: a fix-only ask with no rework waiting. Ask
       // again at the batch poll interval, and say so once, not every retry.
       if (msg.reason === FIX_ONLY_NO_FIX_REASON) {
@@ -15676,7 +15719,8 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     scheduleReadyRetry,
     startProgressReporting,
     progressTick,
-    advanceModelRotationForTask,
+    advanceModelRotationForReady,
+    modelRotationRefused: () => Array.from(MODEL_ROTATION_REFUSED),
     // Local-only (synthetic pr-review) task surface — kubestellar/hive#5715.
     // PR_REVIEW_EVERY_N is exported so a test can enter the REAL cycle rather
     // than hand-build the task it is meant to be asserting about.

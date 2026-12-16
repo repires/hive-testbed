@@ -23813,7 +23813,7 @@ test('#23794 an omp user-defined provider is router_alias whichever way its conf
   }
 });
 
-test('AGENT_MODEL_ROTATION reports a concrete rotated model, advancing per headless task (#23356)', () => {
+test('AGENT_MODEL_ROTATION reports a concrete rotated model, advancing per ready (#23356, #13)', () => {
   const { createModelRotation } = require('./lib/model-rotation.js');
   const models = ['model-a', 'model-b', 'model-c'];
   const relay = loadRelay({
@@ -23824,10 +23824,44 @@ test('AGENT_MODEL_ROTATION reports a concrete rotated model, advancing per headl
   try {
     const expectedFirst = createModelRotation(models, 'hive-omp-relay-3').current();
     assert.strictEqual(authModelFields(relay).model, expectedFirst);
-    relay.advanceModelRotationForTask();
-    assert.strictEqual(relay.progressModelFields().model, expectedFirst, 'first dispatch keeps the startup pick');
-    relay.advanceModelRotationForTask();
-    assert.strictEqual(relay.progressModelFields().model, models[(models.indexOf(expectedFirst) + 1) % models.length], 'next dispatch rotates');
+    relay.advanceModelRotationForReady(true);
+    assert.strictEqual(relay.progressModelFields().model, expectedFirst, 'first ready keeps the startup pick');
+    relay.advanceModelRotationForReady(false);
+    assert.strictEqual(relay.progressModelFields().model, expectedFirst, 'a retry re-ask keeps the same model');
+    relay.advanceModelRotationForReady(true);
+    assert.strictEqual(relay.progressModelFields().model, models[(models.indexOf(expectedFirst) + 1) % models.length], 'next fresh ready rotates');
+  } finally { teardown(relay); }
+});
+
+test('#13 ready names the rotation model before dispatch; model_not_accepted skips refused entries and stops when none remain', () => {
+  const { createModelRotation } = require('./lib/model-rotation.js');
+  const models = ['model-a', 'model-b', 'model-c'];
+  const relay = loadRelay({
+    backend: 'copilot', model: '',
+    env: { ...MULTI_HUB_ENV, AGENT_MODEL_ROTATION: models.join(','), HIVE_CONTAINER_NAME: 'hive-omp-relay-3' },
+  });
+  try {
+    const rot = createModelRotation(models, 'hive-omp-relay-3');
+    const order = [rot.current(), rot.advance(), rot.advance()];
+    const { hubs, sentA } = attachHubSinks(relay);
+    relay.setCliReady(true);
+    const readyModels = () => sentA.filter(m => m.type === 'ready').map(m => m.model);
+    const refuse = () => relay.handleMessage(JSON.stringify({ type: 'task_unavailable', reason: 'model_not_accepted', accepted_models: ['anthropic/*'] }), hubs[0]);
+
+    relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor' }), hubs[0]);
+    assert.deepStrictEqual(readyModels(), [order[0]], 'first ready names the startup rotation pick');
+
+    refuse();
+    assert.deepStrictEqual(readyModels(), [order[0], order[1]], 'refused entry skipped at once; next ready names the next entry');
+    assert.deepStrictEqual(relay.modelRotationRefused(), [order[0]]);
+    assert.strictEqual(relay.progressModelFields().model, order[1], 'the model the next dispatch runs is the model the ready named');
+
+    refuse();
+    assert.deepStrictEqual(readyModels(), [order[0], order[1], order[2]]);
+
+    refuse();
+    assert.deepStrictEqual(readyModels(), [order[0], order[1], order[2]], 'no ready sent once every rotation entry is refused');
+    assert.strictEqual(relay.modelRotationRefused().length, 3);
   } finally { teardown(relay); }
 });
 
