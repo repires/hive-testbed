@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -154,29 +155,78 @@ func TestFixRecoverDoesNotRedispatchHeadFixedWhileDisconnected(t *testing.T) {
 	}
 }
 
-// The requeue budget is bounded per head and spaced by fixRecoverInterval;
-// a new head starts a fresh budget.
-func TestFixRecoverBudget(t *testing.T) {
-	hub, _ := covK2Hub(t)
-	at := time.Now()
-	for i := 0; i < fixRecoverMaxRequeues; i++ {
-		if !hub.takeFixRecovery("alice", "org/r#1", "h1", at) {
-			t.Fatalf("requeue %d refused", i+1)
+// The requeue budget survived hub restarts once it moved from hub memory to
+// the stage record (hivecommons/hive#24092): the per-head count and the last
+// requeue time persist with the stage, so a restart continues the count for
+// an unchanged head instead of granting three fresh re-dispatches of a PR
+// the relay never fixes, and a new head starts a fresh budget.
+func TestFixRecoverBudgetSurvivesHubRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), stagelabels.StateFile)
+	clock := time.Now().Add(16 * time.Minute)
+	store := stagelabels.NewStore(path, func() time.Time { return clock })
+	noteRework(store, "org/r", 11, stagelabels.ReturnedToContributor, "alice")
+	store.MarkNudged(stagelabels.Key("org/r", 11), "head1", 1, true, clock)
+
+	newHub := func() (*ContributeWSHub, *fixqueue.Scheduler, *ContributorConnection) {
+		hub, _ := reworkHub(t)
+		hub.stageStore = store
+		hub.prOpenFn = func(string, int) (bool, bool) { return true, true }
+		hub.fixRecoverNow = func() time.Time { return clock }
+		return hub, hub.fixQueue(), fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
+	}
+	// Each dispatch runs and finishes without pushing: Complete settles the
+	// in-flight dispatch, so the next boundary re-evaluates the PR, and the
+	// head does not move.
+	dispatchUntilBudgetSpent := func(t *testing.T, hub *ContributeWSHub, sched *fixqueue.Scheduler, c *ContributorConnection, head string, want int) {
+		t.Helper()
+		got := 0
+		for got < want {
+			clock = clock.Add(stagelabels.FixRequeueInterval)
+			msg := hub.selectFixTask(c)
+			if msg == nil {
+				t.Fatalf("%s requeue %d refused", head, got+1)
+			}
+			if len(msg.FixPRs) != 1 || msg.FixPRs[0].HeadSHA != head {
+				t.Fatalf("%s requeue %d dispatched %+v", head, got+1, msg.FixPRs)
+			}
+			if !sched.Complete("alice", "org/r", 11) {
+				t.Fatal("the dispatched fix did not finish")
+			}
+			got++
 		}
-		if hub.takeFixRecovery("alice", "org/r#1", "h1", at.Add(time.Minute)) {
-			t.Fatalf("requeue %d allowed inside the interval", i+2)
+		if msg := hub.selectFixTask(c); msg != nil {
+			t.Fatalf("%s requeue past the budget dispatched %+v", head, msg.FixPRs)
 		}
-		at = at.Add(fixRecoverInterval)
 	}
-	if hub.takeFixRecovery("alice", "org/r#1", "h1", at) {
-		t.Fatal("requeue allowed past the budget")
+
+	hub, sched, c := newHub()
+	dispatchUntilBudgetSpent(t, hub, sched, c, "head1", stagelabels.FixRequeueMaxRequeues)
+	if err := store.Save(); err != nil {
+		t.Fatal(err)
 	}
-	if !hub.fixRecoveryExhausted("alice", "org/r#1", "h1") {
-		t.Fatal("budget not reported exhausted")
+
+	// The restart: the fix queue is empty, the stage record is not. The
+	// requeue budget for head1 is spent, so nothing is re-dispatched.
+	clock = clock.Add(stagelabels.FixRequeueInterval)
+	reloaded := stagelabels.NewStore(path, func() time.Time { return clock })
+	if err := reloaded.Load(); err != nil {
+		t.Fatal(err)
 	}
-	if !hub.takeFixRecovery("alice", "org/r#1", "h2", at.Add(fixRecoverInterval)) {
-		t.Fatal("a new head must get a fresh budget")
+	store = reloaded
+	hub2, sched2, c2 := newHub()
+	if hub2.requeueLostRework("alice", sched2) != 0 {
+		t.Fatal("a hub restart granted a fresh requeue budget")
 	}
+	if queued := sched2.Queued("alice"); len(queued) != 0 {
+		t.Fatalf("restart requeued %+v", queued)
+	}
+	if du := sched2.InFlight("alice"); len(du) != 0 {
+		t.Fatalf("restart dispatched %+v", du)
+	}
+
+	// A new head starts a fresh budget.
+	reloaded.MarkNudged(stagelabels.Key("org/r", 11), "head2", 2, true, clock)
+	dispatchUntilBudgetSpent(t, hub2, sched2, c2, "head2", stagelabels.FixRequeueMaxRequeues)
 }
 
 // hivecommons/hive#22742: rework requeued at ready (no fix queue entry, and
