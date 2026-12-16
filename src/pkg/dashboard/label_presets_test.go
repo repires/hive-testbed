@@ -98,7 +98,7 @@ func TestNeedsHumanPresetLabelsHonoursConfigAndHiveHold(t *testing.T) {
 func TestLabelPresetsNeedsHumanFirst(t *testing.T) {
 	presets := labelPresets(nil, "")
 	if len(presets) < 3 || presets[0].Key != labelPresetNeedsHumanKey {
-		t.Fatalf("presets = %+v, want Needs human first", presets)
+		t.Fatalf("presets = %+v, want Person-only labels first", presets)
 	}
 	keys := map[string]bool{}
 	for _, p := range presets {
@@ -116,7 +116,7 @@ func TestStatusWithOverviewBandsCarriesLabelPresets(t *testing.T) {
 	s := &Server{}
 	out := s.statusWithOverviewBands(&StatusPayload{HiveID: "acme"}, time.Now())
 	if len(out.LabelPresets) == 0 || out.LabelPresets[0].Key != labelPresetNeedsHumanKey {
-		t.Fatalf("status payload must carry labelPresets with Needs human first, got %+v", out.LabelPresets)
+		t.Fatalf("status payload must carry labelPresets with Person-only labels first, got %+v", out.LabelPresets)
 	}
 }
 

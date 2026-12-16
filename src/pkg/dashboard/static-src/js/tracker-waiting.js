@@ -1,4 +1,4 @@
-    /* ---- Waiting on you ---------------------------------------------------
+    /* ---- Your turn ---------------------------------------------------
        The stage tracker payload carries waiting_on_human (stage_tracker_waiting.go):
        every open item parked on the signed-in operator / maintainers, with a
        kind (needs-decision, ready-for-human-merge, approve-needed,
@@ -7,9 +7,9 @@
        other-human-wait) and who the wait
        is attributed to. Three surfaces read it so a human wait is never
        silent (hivecommons/hive#15638): a second, attention-coloured badge on
-       the "Hive activity monitor" sidebar item, a "Waiting on you · N" pill
+       the "Hive activity monitor" sidebar item, a "Your turn · N" pill
        in the topbar (hidden at 0) and a debounced toast when the count
-       rises. All three land on the Activity Monitor with the Waiting on you
+       rises. All three land on the Activity Monitor with the Your turn filter
        filter (?filter=waiting-on-you deep-links to the same view). */
     const STAGE_TRACKER_WAITING_TOAST_GAP_MS = 10 * 60 * 1000;
     const STAGE_TRACKER_WAITING_TOOLTIP_MAX = 5;
@@ -79,10 +79,10 @@
         // Phones show only the dot and this count (responsive.css).
         pill.setAttribute('data-count', String(w.count));
         const label = pill.querySelector('.nav-chip__label');
-        if (label) label.textContent = 'Waiting on you · ' + w.count;
+        if (label) label.textContent = 'Your turn · ' + w.count;
       }
       const chip = document.getElementById('activity-monitor-waiting');
-      if (chip) chip.textContent = w.count ? 'Waiting on you (' + w.count + ')' : 'Waiting on you';
+      if (chip) chip.textContent = w.count ? 'Your turn (' + w.count + ')' : 'Your turn';
       const compact = document.getElementById('activity-monitor-compact-waiting');
       const compactN = compact && compact.querySelector('.ham-chip-n');
       if (compactN) { compactN.textContent = String(w.count); compactN.hidden = !w.count; }
