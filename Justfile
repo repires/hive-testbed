@@ -501,8 +501,18 @@ contribute-check-backend backend="claude":
 # hub. Run this FIRST if you're not sure your machine is ready.
 # Usage: just contribute-check claude
 contribute-check backend="claude": (contribute-check-backend backend)
-    @echo ""
-    @echo "✓ Machine looks ready for 'just contribute-setup {{backend}}'."
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ -f "{{config_dir}}/contributor.env" ]]; then
+      # shellcheck disable=SC1091
+      source "{{config_dir}}/contributor.env"
+    fi
+    source "{{justfile_directory()}}/bin/lib/model-preflight.sh"
+    if ! hive_model_preflight "${HIVE_HUB:-{{hive_hub}}}" "{{backend}}" "${AGENT_MODEL:-}" "${AGENT_REASONING_EFFORT:-}"; then
+      exit 1
+    fi
+    echo ""
+    echo "✓ Machine looks ready for 'just contribute-setup {{backend}}'."
 
 # End-to-end smoke of the contributor backend integration: the real relay
 # against a fake hub, and — where a CLI + credential exist locally — the real
@@ -521,6 +531,11 @@ backend-smoke backends="claude codex":
 # so it runs in CI too (tracked in the issue that introduced the suite).
 test-issue-classifier:
     bash bin/test_issue_classifier.sh
+
+# Contract tests for the contributor model/effort preflight
+# (bin/lib/model-preflight.sh + bin/contributor-agent.sh integration).
+test-model-preflight:
+    bash bin/contributor-model-preflight.test.sh
 
 # Contract tests for the agent PR-request wrapper (bin/hive-open-pr.sh):
 # flag parsing, empty-body refusal, body sourcing, --issues normalization,
@@ -610,6 +625,12 @@ contribute-setup backend="claude": check-version (contribute-check-backend backe
       echo "Selected: ${HIVE_HUB}"
       echo "TIP: Next time, run: export HIVE_HUB=${HIVE_HUB}"
       echo ""
+    fi
+    # Refuse before writing any credential when the selected hive rejects
+    # this model/effort (#9). Fail-open when the check endpoint is unreachable.
+    source "{{justfile_directory()}}/bin/lib/model-preflight.sh"
+    if ! hive_model_preflight "${HIVE_HUB:-{{hive_hub}}}" "{{backend}}" "${AGENT_MODEL:-}" "${AGENT_REASONING_EFFORT:-}"; then
+      exit 1
     fi
     mkdir -p "{{config_dir}}"
     echo "=== Hive Contributor Setup (ClankeR) ==="
@@ -1326,6 +1347,12 @@ contribute-hive backend="" mode="docker": check-version
     fi
     unset HIVE_MLX_LAUNCH_MODEL _MLX_LAUNCH_MODEL
     # End MLX-only launch override.
+    # Refuse before any container/tmux/agent starts when the hive rejects this
+    # model/effort (#9). Fail-open when the check endpoint is unreachable.
+    source "{{justfile_directory()}}/bin/lib/model-preflight.sh"
+    if ! hive_model_preflight "${HIVE_HUB:-{{hive_hub}}}" "$BACKEND" "${AGENT_MODEL:-}" "${AGENT_REASONING_EFFORT:-}"; then
+      exit 1
+    fi
     # Bob has no headless credential other than its API key — without it the
     # agent would launch and sit at Bob's key prompt forever. Fail fast.
     if [[ "$BACKEND" == "bob" && -z "${BOB_API_KEY:-}" && -z "${BOBSHELL_API_KEY:-}" ]]; then

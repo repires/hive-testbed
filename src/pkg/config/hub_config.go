@@ -218,6 +218,15 @@ type HubConfig struct {
 	ContributeDenyAuthors         []string `yaml:"contribute_deny_authors"`
 	ContributeAllowModels         []string `yaml:"contribute_allow_models"`
 	ContributeRejectUnknownModels bool     `yaml:"contribute_reject_unknown_models"`
+	// ContributeModelDisplayNames is an optional human-readable rendering of
+	// ContributeAllowModels for refusal notices: a comma/newline separated
+	// list of display names (e.g. "Claude Opus 5, Claude Sonnet 5"). Empty
+	// means the raw allow patterns are shown as configured.
+	ContributeModelDisplayNames string `yaml:"contribute_model_display_names,omitempty"`
+	// ContributeModelRequestURL is the link a refused contributor is sent to
+	// request a new model be accepted. Empty means the default
+	// DefaultContributeModelRequestURL.
+	ContributeModelRequestURL string `yaml:"contribute_model_request_url,omitempty"`
 	// ContributeMinReasoningEffort is the contributor reasoning-effort floor:
 	// a relay whose reported reasoning_effort ranks below it on
 	// ReasoningEffortLadder (minimal < low < medium < high < xhigh < max) is
