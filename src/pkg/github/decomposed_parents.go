@@ -382,7 +382,8 @@ func (c *Client) closeDecomposedParent(ctx context.Context, in IssueStageInput, 
 	// Label/config exemptions cost no API call, so they run first.
 	// Actionable and work-detail rows both carry SpekUmbrella (a work-detail
 	// row has no body, hivecommons/hive#23709); the body is a fallback for an
-	// input built without it. With neither, the RFC label rule applies.
+	// input built without it. BundleDirective travels the same way
+	// (hivecommons/hive#24210). With neither, the RFC label rule applies.
 	spekUmbrella := in.SpekUmbrella || spekmarker.IsUmbrella(in.Body)
 	if reason := parentAutoCloseExemptFor(c.parentAutoClosePolicy(in.Repo), in.Labels, spekUmbrella); reason != "" {
 		if logger != nil {
@@ -411,8 +412,15 @@ func (c *Client) closeDecomposedParent(ctx context.Context, in IssueStageInput, 
 	}
 	// A consolidated root (hive:bundle consolidate) is its own work package:
 	// its children were folded into it, so their closes say nothing about
-	// delivery. It closes only through its own PR or by a person.
-	if ParseBundleDirective(in.Body) == BundleDirectiveConsolidate {
+	// delivery. It closes only through its own PR or by a person. A
+	// work-detail row carries no body, so the directive the enumeration read
+	// off the root travels on the row (IssueStageInput.BundleDirective); the
+	// body stays the fallback for an input built without it.
+	bundleDirective := in.BundleDirective
+	if bundleDirective == "" {
+		bundleDirective = ParseBundleDirective(in.Body)
+	}
+	if bundleDirective == BundleDirectiveConsolidate {
 		if logger != nil {
 			logger.Debug("issue stage labels: decomposed parent not auto-closed, consolidated bundle root", "repo", in.Repo, "issue", in.Number)
 		}
