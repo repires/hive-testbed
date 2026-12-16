@@ -1258,6 +1258,7 @@ The audit log cannot tell an assistant-mediated write from a dashboard action.
 | Budget                       | `budget.update`, `budget.reset`, `budget.ignore`                                                                                                                                                                                        |
 | Contributor queue            | `contributor_queue.order`, `contributor_queue.hold`, `contributor_queue.hold_clear`                                                                                                                                                     |
 | Contributor admission        | `contribute.admission` (model filter and reasoning effort floor) |
+| Contributor model exceptions | `contribute.model_exception` (grant/remove per-contributor exception) |
 | Contributors                 | `contributor.trust`, `contributor.agent_role`, `contributor.agent_role_grants`, `contributor.revoke`, `contributor.requeue`, `contributor.delete`                                                                                       |
 | Backup                       | `backup.create` (the archive itself is not returned through MCP)                                                                                                                                                                        |
 | Circuit breaker              | `circuit_breaker.engage`, `circuit_breaker.release`                                                                                                                                                                                     |
@@ -2161,6 +2162,31 @@ effort floor (Governor → Hub) through the owner-only
   lowering the effort floor is disclosed as widening.
 - `write_confirm` refuses if a named field changed after the preview, then
   reads the settings back.
+
+`contribute.model_exception` grants or removes a per-contributor model
+exception through the owner-only `PUT /api/contributors/{id}/model-exception`
+and `DELETE /api/contributors/{id}/model-exception` endpoints. The exception
+lets one contributor use models the hive-wide Model Filter refuses, and
+optionally a lower effort floor, so the hive can test a model before deciding
+to allow it for everyone. It widens model and effort admission only; trust
+tier, rate limits and review rules are untouched. It is never included in the
+public fleet response.
+
+- Pass `contributor_id` (the contributor's ID, e.g. `c-alice`) and `action`
+  (`grant` or `remove`).
+- For `grant`, also pass `models` (an array of model patterns, same matching
+  as the Model Filter) and/or `min_reasoning_effort` (a ladder level or
+  `"none"` to lift the floor entirely). Optional: `expires_in_days` (1–365,
+  default 14), `no_expiry` (true for no expiry, deliberate opt-in), and `note`
+  (max 500 chars).
+- For `remove`, only `contributor_id` and `action=remove` are required.
+- The preview reads the contributor's current exception (if any) through
+  `contributors_list` and shows it before and after.
+- The exception applies at the contributor's next connection; relays already
+  connected are not disconnected.
+- Granting an exception is disclosed as widening for that contributor only.
+- `write_confirm` refuses if the contributor's exception changed after the
+  preview, then reads the exception back.
 
 ### Activity monitor row actions
 
